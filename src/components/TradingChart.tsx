@@ -7,6 +7,7 @@ import {
   CandlestickSeries, 
   HistogramSeries,
   LineStyle,
+  Logical,
   CrosshairMode,
   ISeriesPrimitive,
   IPrimitivePaneView,
@@ -238,14 +239,20 @@ class HorizontalRayPrimitive implements ISeriesPrimitive {
 }
 
 interface RulerData {
-  timeA: number;
+  logicalA: number;
   priceA: number;
-  timeB: number;
+  logicalB: number;
   priceB: number;
   isLocked: boolean;
   barsCount?: number;
   timeSpanStr?: string;
   volStr?: string;
+}
+
+function rulerX(scale: ReturnType<IChartApi["timeScale"]>, logical: number): number | null {
+  const index = Math.floor(logical) as Logical;
+  const x = scale.logicalToCoordinate(index);
+  return x === null ? null : x + (logical - index) * scale.options().barSpacing;
 }
 
 interface RulerRenderData {
@@ -420,9 +427,9 @@ class RulerPaneView implements IPrimitivePaneView {
     }
 
     const timeScale = chart.timeScale();
-    const xA = timeScale.timeToCoordinate(ruler.timeA as UTCTimestamp);
+    const xA = rulerX(timeScale, ruler.logicalA);
     const yA = series.priceToCoordinate(ruler.priceA);
-    const xB = timeScale.timeToCoordinate(ruler.timeB as UTCTimestamp);
+    const xB = rulerX(timeScale, ruler.logicalB);
     const yB = series.priceToCoordinate(ruler.priceB);
 
     this._renderData = {
@@ -533,7 +540,7 @@ export default function TradingChart({
   rulerToolActiveRef.current = rulerToolActive;
   const isShiftPressedRef = useRef<boolean>(false);
   const rulerMeasuringRef = useRef<boolean>(false);
-  const rulerStartRef = useRef<{ time: number; price: number } | null>(null);
+  const rulerStartRef = useRef<{ logical: number; price: number } | null>(null);
   const rulerStateRef = useRef<RulerData | null>(null);
   const magnetModeRef = useRef<boolean>(magnetMode);
   magnetModeRef.current = magnetMode;
@@ -814,6 +821,8 @@ export default function TradingChart({
       }
     };
 
+    const tfSec = ({ "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400 })[timeframe] ?? 60;
+
     // Helper: update chart with an aggTrade tick for zero-latency, buttery smooth Binance tick-by-tick updates
     const applyTradeTick = (price: number, qty: number, tradeTimeMs: number) => {
       if (isDisposed || !Number.isFinite(price) || price <= 0) return;
@@ -821,13 +830,6 @@ export default function TradingChart({
 
       const cache = candlesRef.current;
       if (!cache.length) return;
-
-      let tfSec = 60;
-      if (timeframe === "5m") tfSec = 300;
-      else if (timeframe === "15m") tfSec = 900;
-      else if (timeframe === "1h") tfSec = 3600;
-      else if (timeframe === "4h") tfSec = 14400;
-      else if (timeframe === "1d") tfSec = 86400;
 
       const last = cache[cache.length - 1];
       const tradeSec = Math.floor(tradeTimeMs / 1000);
@@ -1066,12 +1068,46 @@ export default function TradingChart({
       }
     });
 
+    const updateRuler = (point: { x: number; y: number }, lock: boolean) => {
+      const scale = chart.timeScale();
+      const index = scale.coordinateToLogical(point.x);
+      if (index === null) return;
+      const center = scale.logicalToCoordinate(index);
+      const price = candleSeries.coordinateToPrice(point.y);
+      if (center === null || price === null) return;
+      const logical = index + (point.x - center) / scale.options().barSpacing;
+      const start = rulerStartRef.current ?? { logical, price };
+      rulerStartRef.current = lock ? null : start;
+      rulerMeasuringRef.current = !lock;
+      if (lock) setRulerToolActive(false);
+      const first = Math.round(Math.min(start.logical, logical));
+      const last = Math.round(Math.max(start.logical, logical));
+      const candles = candlesRef.current;
+      const known = candles.slice(Math.min(candles.length, Math.max(first, 0)), Math.max(0, last + 1));
+      const ruler: RulerData = {
+        logicalA: start.logical,
+        priceA: start.price,
+        logicalB: logical,
+        priceB: price,
+        isLocked: lock,
+        barsCount: last - first + 1,
+        timeSpanStr: formatRulerTimeSpan(Math.round(Math.abs(logical - start.logical) * tfSec)),
+        volStr: known.length ? formatRulerVolUsd(known.reduce((sum, candle) => sum + candle.volume, 0)) : undefined,
+      };
+      rulerStateRef.current = ruler;
+      rulerPrimitiveRef.current?.setRuler(ruler);
+    };
+
     // 7. Click listener on chart to place levels or measure with ruler (Shift + ЛКМ)
     chart.subscribeClick((param) => {
       if (!param.point || !candleSeriesRef.current) return;
 
       const isShift = !!(param.sourceEvent?.shiftKey || isShiftPressedRef.current);
       const isRulerTrigger = isShift || rulerToolActiveRef.current;
+      if (isRulerTrigger || rulerMeasuringRef.current) {
+        updateRuler(param.point, rulerMeasuringRef.current);
+        return;
+      }
 
       const rawPrice = candleSeriesRef.current.coordinateToPrice(param.point.y);
       if (rawPrice === null) return;
@@ -1087,51 +1123,6 @@ export default function TradingChart({
         }
       }
       if (clickedTime === null) return;
-
-      // Handle Ruler Measurement (Shift + ЛКМ or Ruler Tool)
-      if (isRulerTrigger || rulerMeasuringRef.current) {
-        let snapPrice = clickedPrice;
-        let snapTime = clickedTime;
-        if (magnetModeRef.current && candlesRef.current.length) {
-          const candle = candlesRef.current.find((c) => c.time === clickedTime) || 
-            candlesRef.current.reduce((prev, curr) => Math.abs(curr.time - clickedTime!) < Math.abs(prev.time - clickedTime!) ? curr : prev);
-          if (candle) {
-            const diffHigh = Math.abs(candle.high - clickedPrice);
-            const diffLow = Math.abs(candle.low - clickedPrice);
-            snapPrice = diffHigh <= diffLow ? candle.high : candle.low;
-            snapTime = candle.time;
-          }
-        }
-
-        if (!rulerMeasuringRef.current) {
-          // Point A: Start ruler
-          rulerStartRef.current = { time: snapTime, price: snapPrice };
-          rulerMeasuringRef.current = true;
-          const initialRuler: RulerData = {
-            timeA: snapTime,
-            priceA: snapPrice,
-            timeB: snapTime,
-            priceB: snapPrice,
-            isLocked: false,
-            barsCount: 1,
-            timeSpanStr: "0с",
-          };
-          rulerStateRef.current = initialRuler;
-          rulerPrimitiveRef.current?.setRuler(initialRuler);
-          return;
-        } else {
-          // Point B: Lock ruler
-          if (rulerStateRef.current) {
-            const lockedRuler = { ...rulerStateRef.current, isLocked: true };
-            rulerStateRef.current = lockedRuler;
-            rulerPrimitiveRef.current?.setRuler(lockedRuler);
-          }
-          rulerMeasuringRef.current = false;
-          rulerStartRef.current = null;
-          setRulerToolActive(false);
-          return;
-        }
-      }
 
       // If a ruler was already displayed and user clicks normally, dismiss the ruler
       if (rulerStateRef.current) {
@@ -1183,73 +1174,14 @@ export default function TradingChart({
 
     // 8. Crosshair move listener for live ruler preview (Zero Lag 60fps)
     chart.subscribeCrosshairMove((param) => {
-      if (!rulerMeasuringRef.current || !rulerStartRef.current || !param.point || !candleSeriesRef.current) return;
-
-      const rawPrice = candleSeriesRef.current.coordinateToPrice(param.point.y);
-      if (rawPrice === null) return;
-      let currPrice = Number(rawPrice);
-
-      let currTime: number | null = param.time ? Number(param.time) : null;
-      if (currTime === null) {
-        const timeFromCoord = chart.timeScale().coordinateToTime(param.point.x);
-        if (timeFromCoord) {
-          currTime = Number(timeFromCoord);
-        } else if (candlesRef.current.length) {
-          currTime = candlesRef.current[candlesRef.current.length - 1].time;
-        }
-      }
-      if (currTime === null) return;
-
-      // Magnet snap on point B
-      if (magnetModeRef.current && candlesRef.current.length) {
-        const candle = candlesRef.current.find((c) => c.time === currTime) || 
-          candlesRef.current.reduce((prev, curr) => Math.abs(curr.time - currTime!) < Math.abs(prev.time - currTime!) ? curr : prev);
-        if (candle) {
-          const diffHigh = Math.abs(candle.high - currPrice);
-          const diffLow = Math.abs(candle.low - currPrice);
-          currPrice = diffHigh <= diffLow ? candle.high : candle.low;
-          currTime = candle.time;
-        }
-      }
-
-      const start = rulerStartRef.current;
-      const candles = candlesRef.current;
-
-      // Calculate bar count & volume sum
-      let barsCount = 1;
-      let volStr: string | undefined = undefined;
-      if (candles.length) {
-        const idxA = candles.findIndex((c) => c.time === start.time);
-        const idxB = candles.findIndex((c) => c.time === currTime);
-        if (idxA !== -1 && idxB !== -1) {
-          const minIdx = Math.min(idxA, idxB);
-          const maxIdx = Math.max(idxA, idxB);
-          barsCount = maxIdx - minIdx + 1;
-          const volSum = candles.slice(minIdx, maxIdx + 1).reduce((acc, c) => acc + c.volume, 0);
-          volStr = formatRulerVolUsd(volSum);
-        }
-      }
-
-      const timeSpanSec = Math.abs(currTime - start.time);
-      const timeSpanStr = formatRulerTimeSpan(timeSpanSec);
-
-      const updatedRuler: RulerData = {
-        timeA: start.time,
-        priceA: start.price,
-        timeB: currTime,
-        priceB: currPrice,
-        isLocked: false,
-        barsCount,
-        timeSpanStr,
-        volStr,
-      };
-
-      rulerStateRef.current = updatedRuler;
-      rulerPrimitiveRef.current?.setRuler(updatedRuler);
+      if (rulerMeasuringRef.current && param.point) updateRuler(param.point, false);
     });
 
     return () => {
       isDisposed = true;
+      rulerStartRef.current = null;
+      rulerMeasuringRef.current = false;
+      rulerStateRef.current = null;
       abortCtrl.abort();
       if (wsReconnectTimeout) clearTimeout(wsReconnectTimeout);
       stopRestPolling();
