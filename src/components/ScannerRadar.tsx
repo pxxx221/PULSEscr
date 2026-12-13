@@ -4,6 +4,7 @@ import { TickerData, HudAlert } from "../types";
 import { LiveImpulseDetector, ImpulseStage } from "../utils/liveImpulse";
 import { startImpulseStream, startFlowTradeStream } from "../services/impulseStream";
 import { DEFAULT_FLOW_CONFIG, FlowConfig, FlowMonitor, FlowSnapshot, loadFlowConfig } from "../utils/flowMonitor";
+import { useImpulseSound } from "../hooks/useImpulseSound";
 import TelegramTestButton from "./TelegramTestButton";
 
 interface ScannerRadarProps {
@@ -41,7 +42,7 @@ export default function ScannerRadar({
     return () => window.removeEventListener('pulse-alerts', toggle);
   }, []);
   
-  const audioContextRef = useRef<AudioContext | null>(null);
+  const playImpulse = useImpulseSound(radarOn && soundEnabled);
   const [streamStatus, setStreamStatus] = useState('Радар: ожидание рынка');
   const [earlyEnabled, setEarlyEnabled] = useState(true);
   const detectorRef = useRef(new LiveImpulseDetector());
@@ -69,64 +70,6 @@ export default function ScannerRadar({
 
   const alertThresholdRef = useRef(alertThreshold);
   alertThresholdRef.current = alertThreshold;
-
-  const soundEnabledRef = useRef(soundEnabled);
-  soundEnabledRef.current = soundEnabled;
-
-  // Иннициализация звука по первому клику пользователя
-  useEffect(() => {
-    const handleGesture = () => {
-      try {
-        if (!audioContextRef.current) {
-          const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-          if (AudioContextClass) {
-            audioContextRef.current = new AudioContextClass();
-          }
-        }
-      } catch (e) {
-        // AudioContext initialization prevented
-      }
-    };
-    window.addEventListener("click", handleGesture);
-    return () => window.removeEventListener("click", handleGesture);
-  }, []);
-
-  // Звуковой синтезатор алертов
-  const playBeep = (isUp: boolean) => {
-    if (!soundEnabledRef.current) return;
-    try {
-      let ctx = audioContextRef.current;
-      if (!ctx) {
-        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-        if (AudioContextClass) {
-          ctx = new AudioContextClass();
-          audioContextRef.current = ctx;
-        }
-      }
-      if (!ctx) return;
-      
-      if (ctx.state === "suspended") {
-        ctx.resume().catch(() => {});
-      }
-
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(isUp ? 880 : 380, ctx.currentTime);
-
-      gain.gain.setValueAtTime(0.12, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.00001, ctx.currentTime + 0.22);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start();
-      osc.stop(ctx.currentTime + 0.22);
-    } catch (e) {
-      // Аудио заблокировано браузером
-    }
-  };
 
   useEffect(() => {
     detectorRef.current.clear();
@@ -160,7 +103,7 @@ export default function ScannerRadar({
       const alert = { id: trade.symbol + '-' + trade.id, symbol,
         change: signal.change, timestamp: Date.now(), isUp: signal.change > 0,
         stage: signal.stage, durationMs: signal.durationMs };
-      playBeep(alert.isUp);
+      playImpulse(signal.change);
       setAlerts(prev => [alert, ...prev.filter(a => a.symbol !== symbol || a.stage !== signal.stage)].slice(0, 30));
       if (signal.stage === 'confirmed' && flowRef.current.start(trade.symbol, signal.change, signal.durationMs, trade.time, trade.price)) {
         stopFlow(trade.symbol);
