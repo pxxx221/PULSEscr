@@ -50,101 +50,58 @@ interface UserLevel {
 }
 
 interface RayPoint {
+  id: string;
   x: number | null;
   y: number | null;
   price: number;
-  time: number;
-  type: "HIGH" | "LOW";
+  labelStart?: number;
 }
 
 class HorizontalRayPaneRenderer implements IPrimitivePaneRenderer {
-  private _points: RayPoint[];
-  private _currentPrice: number | null;
-
-  constructor(points: RayPoint[], currentPrice: number | null) {
-    this._points = points;
-    this._currentPrice = currentPrice;
-  }
+  constructor(
+    private _points: RayPoint[],
+    private _currentPrice: number | null,
+    private _activeId: string | null,
+  ) {}
 
   draw(target: any) {
-    target.useBitmapCoordinateSpace((scope: any) => {
-      const ctx = scope.context;
-      const hpr = scope.horizontalPixelRatio || 1;
-      const vpr = scope.verticalPixelRatio || 1;
-      const width = scope.bitmapSize.width;
-
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }: any) => {
+      ctx.save();
+      ctx.font = "11px 'JetBrains Mono', monospace";
+      ctx.textBaseline = "middle";
       for (const pt of this._points) {
-        if (pt.y === null || typeof pt.y !== "number" || isNaN(pt.y)) continue;
-        if (typeof pt.price !== "number" || isNaN(pt.price)) continue;
+        if (pt.y === null || !Number.isFinite(pt.y) || !Number.isFinite(pt.price)) continue;
+        const x = Math.max(0, pt.x ?? 0);
+        const y = Math.floor(pt.y) + 0.5;
+        if (x >= mediaSize.width || y < 0 || y > mediaSize.height) continue;
+        const active = pt.id === this._activeId;
+        ctx.strokeStyle = active ? "#CBB0F1" : "#88749E";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(mediaSize.width, y);
+        ctx.stroke();
+        if (active && pt.x !== null && pt.x >= 0) {
+          ctx.fillStyle = "#CBB0F1";
+          ctx.fillRect(x - 2, y - 2, 4, 4);
+        }
 
-        try {
-          const yScaled = Math.round(pt.y * vpr);
-          // Start X: if candle is visible, start at candle X; if scrolled left, start at 0
-          const startX = pt.x !== null && !isNaN(pt.x) ? Math.max(0, Math.round(pt.x * hpr)) : 0;
-          const endX = width; // Draw all the way to the right edge!
-
-          if (startX >= endX) continue;
-
-          // 1. Draw horizontal dashed ray
-          ctx.strokeStyle = "#C084FC"; // Purple
-          ctx.lineWidth = Math.round(1.8 * vpr);
-          ctx.setLineDash([Math.round(6 * hpr), Math.round(4 * hpr)]);
-          ctx.beginPath();
-          ctx.moveTo(startX, yScaled);
-          ctx.lineTo(endX, yScaled);
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          // 2. Draw origin dot at the exact candle High/Low
-          if (pt.x !== null && !isNaN(pt.x) && pt.x >= 0 && pt.x <= (scope.mediaSize?.width || width)) {
-            const originX = Math.round(pt.x * hpr);
-            ctx.fillStyle = "#A855F7";
-            ctx.beginPath();
-            ctx.arc(originX, yScaled, Math.round(4 * vpr), 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = "#FFFFFF";
-            ctx.lineWidth = Math.round(1.5 * vpr);
-            ctx.stroke();
-          }
-
-          // 3. Draw badge at the right end of the ray
-          const dist = (this._currentPrice && this._currentPrice > 0)
-            ? ((pt.price - this._currentPrice) / this._currentPrice) * 100
-            : 0;
-          const distStr = `${dist >= 0 ? "+" : ""}${dist.toFixed(2)}%`;
-          const priceStr = pt.price >= 1000 
-            ? pt.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-            : pt.price >= 1 
-            ? pt.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })
-            : pt.price.toFixed(6);
-
-          const label = `${pt.type} $${priceStr} (${distStr})`;
-          const fontSize = Math.round(11 * vpr);
-          ctx.font = `bold ${fontSize}px 'JetBrains Mono', monospace`;
-          const textWidth = ctx.measureText(label).width;
-          const badgeW = textWidth + Math.round(14 * hpr);
-          const badgeH = Math.round(20 * vpr);
-          const badgeX = Math.max(0, endX - badgeW - Math.round(6 * hpr));
-          const badgeY = yScaled - badgeH / 2;
-
-          ctx.fillStyle = "rgba(16, 22, 31, 0.95)";
-          ctx.strokeStyle = "rgba(168, 85, 247, 0.8)";
-          ctx.lineWidth = Math.round(1 * vpr);
-          ctx.beginPath();
-          if (typeof ctx.roundRect === "function") {
-            ctx.roundRect(badgeX, badgeY, badgeW, badgeH, Math.round(4 * vpr));
-          } else {
-            ctx.rect(badgeX, badgeY, badgeW, badgeH);
-          }
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = "#F3E8FF";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(label, badgeX + badgeW / 2, yScaled);
-        } catch {}
+        const price = pt.price < 1 ? pt.price.toFixed(6) : pt.price.toLocaleString("en-US", {
+          minimumFractionDigits: 2, maximumFractionDigits: pt.price >= 1000 ? 2 : 4,
+        });
+        const pct = this._currentPrice && this._currentPrice > 0
+          ? (pt.price - this._currentPrice) / this._currentPrice * 100 : null;
+        const label = "$" + price + (pct === null ? "" : "  " + (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%");
+        const w = Math.ceil(ctx.measureText(label).width) + 10;
+        const left = mediaSize.width - w - 3;
+        pt.labelStart = left;
+        ctx.fillStyle = active ? "#332C40" : "#19171F";
+        ctx.fillRect(left, y - 8, w, 16);
+        ctx.fillStyle = active ? "#E3D8F3" : "#B9AAC9";
+        ctx.textAlign = "left";
+        ctx.fillText(label, left + 5, y);
       }
+      ctx.restore();
     });
   }
 }
@@ -170,19 +127,41 @@ class HorizontalRayPaneView implements IPrimitivePaneView {
 
     this._points = levels.map((lvl) => {
       const y = series.priceToCoordinate(lvl.price);
-      const x = timeScale.timeToCoordinate(lvl.time as UTCTimestamp);
-      return {
-        x: x !== null ? Number(x) : null,
-        y: y !== null ? Number(y) : null,
-        price: lvl.price,
-        time: lvl.time,
-        type: lvl.type,
-      };
+      const t = lvl.time as UTCTimestamp;
+      let x = timeScale.timeToCoordinate(t);
+      if (x === null) {
+        // A ray created on 1m may start inside (not at the opening of) a 15m bar.
+        const next = timeScale.timeToIndex(t, true);
+        if (next !== null) {
+          const bar = series.dataByIndex(next);
+          const index = bar && Number(bar.time) > t ? Number(next) - 1 : Number(next);
+          if (index >= 0) x = timeScale.logicalToCoordinate(index as Logical);
+        }
+      }
+      return { id: lvl.id, x, y, price: lvl.price };
     });
   }
 
+  hit(x: number, y: number) {
+    let best: string | null = null;
+    let distance = Infinity;
+    // Last drawn wins a tie; ignore the ray's invisible left extension.
+    for (const pt of this._points) {
+      if (pt.y === null) continue;
+      const origin = Math.max(0, pt.x ?? 0);
+      if (origin >= this._source.chart.timeScale().width()) continue;
+      const label = pt.labelStart !== undefined && x >= pt.labelStart;
+      const dy = Math.abs(y - pt.y);
+      if ((x >= origin - 2 || label) && dy <= (label ? 8 : 6) && dy <= distance) {
+        best = pt.id;
+        distance = dy;
+      }
+    }
+    return best;
+  }
+
   renderer(): IPrimitivePaneRenderer {
-    return new HorizontalRayPaneRenderer(this._points, this._source.currentPrice);
+    return new HorizontalRayPaneRenderer(this._points, this._source.currentPrice, this._source.activeId);
   }
 }
 
@@ -232,9 +211,29 @@ class HorizontalRayPrimitive implements ISeriesPrimitive {
     this.requestUpdate();
   }
 
+  activeId: string | null = null;
+  private preview: { id: string; price: number } | null = null;
+
+  setActive(id: string | null) {
+    if (id === this.activeId) return;
+    this.activeId = id;
+    this.requestUpdate();
+  }
+
+  setPreview(preview: { id: string; price: number } | null) {
+    this.preview = preview;
+    this.updateAllViews();
+    this.requestUpdate();
+  }
+
+  hit(x: number, y: number) { return this._paneViews[0].hit(x, y); }
+
   get chart() { return this._chart; }
   get series() { return this._series; }
-  get levels() { return this._levels; }
+  get levels() {
+    const p = this.preview;
+    return p ? this._levels.map(lvl => lvl.id === p.id ? { ...lvl, price: p.price } : lvl) : this._levels;
+  }
   get currentPrice() { return this._currentPrice; }
 }
 
@@ -518,6 +517,8 @@ export default function TradingChart({
   // States
   const [currentPrice, setCurrentPrice] = useState<number | null>(null);
   const [userLevels, setUserLevels] = useState<UserLevel[]>([]);
+  const [selectedRay, setSelectedRay] = useState<string | null>(null);
+  const selectedRayActionRef = useRef<((remove: boolean) => void) | null>(null);
   const [magnetMode, setMagnetMode] = useState<boolean>(true);
   const [levelToolActive, setLevelToolActive] = useState<boolean>(false);
   const [rulerToolActive, setRulerToolActive] = useState<boolean>(false);
@@ -1098,7 +1099,120 @@ export default function TradingChart({
       rulerPrimitiveRef.current?.setRuler(ruler);
     };
 
-    // 7. Click listener on chart to place levels or measure with ruler (Shift + ЛКМ)
+    // Only intercept left-drag on a visible ray; normal chart/ruler gestures stay native.
+    const host = containerRef.current;
+    let selected: string | null = null;
+    let hover: string | null = null;
+    let drag: { id: string; downY: number; offset: number; price: number } | null = null;
+    setSelectedRay(null);
+
+    const markHover = (id: string | null) => {
+      hover = id;
+      host.toggleAttribute("data-ray-hover", !!id || !!drag);
+      rayPrimitive.setActive(drag?.id ?? hover ?? selected);
+    };
+    const toolsBusy = (e: MouseEvent) =>
+      e.shiftKey || rulerToolActiveRef.current || rulerMeasuringRef.current || levelToolActiveRef.current;
+    const point = (e: MouseEvent) => {
+      const rect = host.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    };
+    const hit = (e: MouseEvent) => {
+      const { x, y } = point(e), { width, height } = chart.paneSize();
+      return !toolsBusy(e) && x >= 0 && x < width && y >= 0 && y < height ? rayPrimitive.hit(x, y) : null;
+    };
+    const select = (id: string | null) => {
+      selected = id;
+      setSelectedRay(id);
+      markHover(hover);
+    };
+    const endDrag = (commit: boolean) => {
+      const d = drag;
+      if (!d) return;
+      drag = null;
+      const levels = userLevelsRef.current;
+      if (commit && levels.some(l => l.id === d.id && l.price !== d.price)) {
+        const updated = levels.map(l => l.id === d.id ? { ...l, price: d.price } : l);
+        rayPrimitive.setLevels(updated, currentPriceRef.current);
+        saveLevels(updated);
+      }
+      rayPrimitive.setPreview(null);
+      markHover(null);
+    };
+    const deselect = (remove: boolean) => {
+      endDrag(false);
+      if (remove && selected) {
+        const updated = userLevelsRef.current.filter(l => l.id !== selected);
+        rayPrimitive.setLevels(updated, currentPriceRef.current);
+        saveLevels(updated);
+      }
+      markHover(null);
+      select(null);
+    };
+    selectedRayActionRef.current = deselect;
+    const rayDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      const id = hit(e);
+      if (!id) { if (selected) deselect(false); return; }
+      const level = userLevelsRef.current.find(l => l.id === id);
+      if (!level) return;
+      const y = candleSeries.priceToCoordinate(level.price);
+      if (y === null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      select(id);
+      drag = { id, downY: e.clientY, offset: y - point(e).y, price: level.price };
+      markHover(id);
+    };
+    const rayHover = (e: MouseEvent) => { if (!drag) markHover(e.buttons ? null : hit(e)); };
+    const rayLeave = () => { if (!drag) markHover(null); };
+    const rayMove = (e: MouseEvent) => {
+      if (!drag) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // A click is a selection, not an edit or a persistence write.
+      if (e.clientY === drag.downY && !e.ctrlKey) {
+        const base = userLevelsRef.current.find(l => l.id === drag!.id);
+        if (base && drag.price !== base.price) { drag.price = base.price; rayPrimitive.setPreview(null); }
+        return;
+      }
+      const p = point(e);
+      const y = Math.max(0, Math.min(chart.paneSize().height - 1, p.y + drag.offset));
+      let price: number | null = candleSeries.coordinateToPrice(y);
+      if (price === null || !Number.isFinite(price) || price <= 0) return;
+      if (e.ctrlKey) {
+        const time = chart.timeScale().coordinateToTime(p.x);
+        const bar = time === null ? null : candlesRef.current.find(c => c.time === Number(time));
+        if (bar) price = Math.abs(bar.high - price) <= Math.abs(bar.low - price) ? bar.high : bar.low;
+      }
+      drag.price = price;
+      rayPrimitive.setPreview({ id: drag.id, price });
+    };
+    const rayUp = (e: MouseEvent) => {
+      if (drag && e.button === 0) {
+        rayMove(e);
+        endDrag(true);
+        markHover(host.contains(e.target as Node) ? hit(e) : null);
+      }
+    };
+    const rayKey = (e: KeyboardEvent) => {
+      if (!selected || (e.target instanceof HTMLElement &&
+        (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)))) return;
+      if (e.key === "Escape") deselect(false);
+      else if (e.key === "Delete") { e.preventDefault(); deselect(true); }
+    };
+    const cancelDrag = () => endDrag(false);
+    const rayEvents = new AbortController();
+    const capture = { capture: true, signal: rayEvents.signal };
+    host.addEventListener("mousedown", rayDown, capture);
+    host.addEventListener("mousemove", rayHover, capture);
+    host.addEventListener("mouseleave", rayLeave, capture);
+    window.addEventListener("mousemove", rayMove, capture);
+    window.addEventListener("mouseup", rayUp, capture);
+    window.addEventListener("blur", cancelDrag, { signal: rayEvents.signal });
+    window.addEventListener("keydown", rayKey, { signal: rayEvents.signal });
+
+    // Chart click creates a level or measures with the ruler.
     chart.subscribeClick((param) => {
       if (!param.point || !candleSeriesRef.current) return;
 
@@ -1179,6 +1293,9 @@ export default function TradingChart({
 
     return () => {
       isDisposed = true;
+      rayEvents.abort();
+      host.removeAttribute("data-ray-hover");
+      selectedRayActionRef.current = null;
       rulerStartRef.current = null;
       rulerMeasuringRef.current = false;
       rulerStateRef.current = null;
@@ -1296,14 +1413,8 @@ export default function TradingChart({
     }
   }, [showVolume]);
 
-  const deleteLevel = (id: string) => {
-    const updated = userLevelsRef.current.filter((lvl) => lvl.id !== id);
-    userLevelsRef.current = updated;
-    saveLevels(updated);
-    rayPrimitiveRef.current?.setLevels(updated, currentPriceRef.current);
-  };
-
   const clearAllLevels = () => {
+    selectedRayActionRef.current?.(false);
     userLevelsRef.current = [];
     saveLevels([]);
     rayPrimitiveRef.current?.setLevels([], currentPriceRef.current);
@@ -1389,7 +1500,7 @@ export default function TradingChart({
                 : "bg-[#141C26] border-[#1E2936] text-slate-300 hover:border-slate-600"
             }`}
             onClick={() => setLevelToolActive(!levelToolActive)}
-            title="Кликните на вершину свечи, чтобы провести уровень вправо (луч)"
+            title="H или Р: поставить луч. Потяни линию мышью, чтобы изменить цену; Ctrl при переносе — привязка к тени свечи. Esc — отмена."
           >
             <Target size={13} className={levelToolActive ? "text-purple-400 animate-pulse" : "text-slate-400"} />
             <span>{levelToolActive ? "Кликните на хай/лоу..." : "Уровень (H)"}</span>
@@ -1442,6 +1553,13 @@ export default function TradingChart({
             <BarChart3 size={13} />
           </button>
 
+          {selectedRay && (
+            <button type="button" onClick={() => selectedRayActionRef.current?.(true)}
+              title="Удалить выбранный уровень" aria-label="Удалить выбранный уровень"
+              className="flex items-center gap-1 px-2 py-1 rounded border border-violet-500/40 text-violet-200 hover:text-rose-300">
+              <X size={12} /> Удалить
+            </button>
+          )}
           {/* Clear Levels */}
           {userLevels.length > 0 && (
             <button
@@ -1459,7 +1577,7 @@ export default function TradingChart({
       {/* Main Chart Canvas Container */}
       <div className={`relative flex-1 w-full h-full min-h-0 ${levelToolActive || rulerToolActive || isShiftPressed ? "cursor-crosshair" : ""}`}>
         {/* TradingView Chart Container */}
-        <div ref={containerRef} className="w-full h-full" />
+        <div ref={containerRef} className="w-full h-full [&[data-ray-hover]_canvas]:!cursor-ns-resize" />
 
         {/* Status Indicator Banner (When loading or reconnecting or error) */}
         {chartStatus !== "Binance Futures: Live" && (
@@ -1496,28 +1614,6 @@ export default function TradingChart({
           <div className="absolute top-3 right-4 z-30 flex items-center gap-2 px-3 py-1 rounded bg-cyan-950/90 border border-cyan-500/80 text-cyan-200 font-mono text-xs shadow-lg backdrop-blur-sm pointer-events-none animate-pulse">
             <Ruler size={13} className="text-cyan-400" />
             <span>Линейка: Shift + ЛКМ или кликните две точки (Esc — сбросить)</span>
-          </div>
-        )}
-
-        {/* Floating Active Levels Pills (Quick Delete) */}
-        {userLevels.length > 0 && (
-          <div className="absolute top-2 left-2 z-20 flex flex-wrap gap-1.5 max-w-xl pointer-events-auto">
-            {userLevels.map((lvl) => (
-              <span
-                key={lvl.id}
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#10161F]/90 border border-purple-500/40 text-purple-300 font-mono text-[11px] backdrop-blur-sm shadow-md"
-              >
-                <span className="text-slate-400 text-[10px]">{lvl.type}</span>
-                <span className="font-semibold">${formatPrice(lvl.price)}</span>
-                <button
-                  onClick={() => deleteLevel(lvl.id)}
-                  className="hover:text-rose-400 text-slate-500 transition-colors ml-0.5"
-                  title="Удалить этот уровень"
-                >
-                  <X size={11} />
-                </button>
-              </span>
-            ))}
           </div>
         )}
 
