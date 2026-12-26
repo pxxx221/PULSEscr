@@ -3,8 +3,8 @@ import { emptySnapshot, horizons, minGain, minVolumeRatio, type Horizon, type Le
 
 const money = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 
-export default function LiveLeaders({ roster, search, currentCoin, selectCoin }: {
-  roster: string; search: string; currentCoin: string; selectCoin: (symbol: string) => void;
+export default function LiveLeaders({ roster, search, currentCoin, selectCoin, onRoster }: {
+  roster: string; search: string; currentCoin: string; selectCoin: (symbol: string) => void; onRoster:(symbols:string[],source:string,signature:string)=>void;
 }) {
   const [window, setWindow] = useState<Horizon>(30);
   const [snapshot, setSnapshot] = useState<LeaderSnapshot>(emptySnapshot);
@@ -23,6 +23,8 @@ export default function LiveLeaders({ roster, search, currentCoin, selectCoin }:
 
   const board = snapshot.boards[window];
   const rows = board.rows.filter(row => row.symbol.includes(search.trim().toUpperCase().replace('/', '')));
+  const ids=failed?'':rows.map(r=>r.symbol.slice(0,-4)+'/USDT').join('|');
+  useEffect(()=>{onRoster(ids?ids.split('|'):[],'Лидеры · '+(window===30?'30с':'5м'),'leaders:'+window+':'+search);},[ids,window,search,onRoster]);
   const pending = Math.max(0, 2 * window - snapshot.elapsed);
   let message = 'Сейчас нет монет с подтверждённым ускорением.';
   if (failed) message = 'Не удалось запустить сканирование.';

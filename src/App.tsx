@@ -3,6 +3,10 @@ import { TickerData, Timeframe, SortMode, GravityShieldData } from "./types";
 import { fetchMarketJson, marketError } from "./services/marketData";
 import { convertRuToEnLayout } from "./utils/keyboardTranslit";
 import { isPureCryptoTicker } from "./utils/liquidityScanner";
+import { createPortal } from "react-dom";
+import MarketBoard from "./components/MarketBoard";
+import { Grid3X3, Maximize2, ExternalLink, Ellipsis } from "lucide-react";
+import "./board.css";
 import TradingChart from "./components/TradingChart";
 import ScreenerSidebar from "./components/ScreenerSidebar";
 import ScannerRadar from "./components/ScannerRadar";
@@ -14,7 +18,36 @@ import { useOrderBookWalls } from "./hooks/useOrderBookWalls";
 import { FlowSnapshot } from "./utils/flowMonitor";
 import { Bell, Settings2, UserRound, X, TrendingUp, Activity, Flame, ShieldAlert, Zap, Layers, RefreshCw, Layers2, PieChart, Sparkles, Layout, ChevronLeft, ChevronRight, Search, CornerDownLeft, Target, Download } from "lucide-react";
 export default function App() {
-  const [activeView, setActiveView] = useState<"terminal" | "density-map">("terminal");
+  type View = 'board'|'focus'|'density-map';
+  const [activeView,setActiveView]=useState<View>(()=>{try{return localStorage.getItem('pulse_view_v3')==='focus'?'focus':'board';}catch{return 'board';}});
+  const [dimension,setDimension]=useState<number>(()=>{try{return localStorage.getItem('pulse_grid_v3')==='2'?2:3;}catch{return 3;}});
+  const [gridPage,setGridPage]=useState(0);
+  const [boardOutput,setBoardOutput]=useState<{symbols:string[];source:string;signature:string}>({symbols:[],source:'Все фьючерсы',signature:''});
+  const [boardBusy,setBoardBusy]=useState(false);
+  const [settled,setSettled]=useState(boardOutput);
+  const onRoster=useCallback((symbols:string[],source:string,signature:string)=>{
+    setBoardOutput(prev=>prev.signature===signature&&prev.symbols.join('|')===symbols.join('|')?prev:{symbols,source,signature});
+  },[]);
+  useEffect(()=>{if(!boardBusy || settled.signature!==boardOutput.signature || !settled.symbols.length)setSettled(boardOutput);},[boardOutput,boardBusy,settled.signature,settled.symbols.length]);
+  useEffect(()=>setGridPage(0),[boardOutput.signature,dimension]);
+  useEffect(()=>{try{if(activeView!=='density-map')localStorage.setItem('pulse_view_v3',activeView);localStorage.setItem('pulse_grid_v3',String(dimension));}catch{}},[activeView,dimension]);
+  const pages=Math.max(1,Math.ceil(settled.symbols.length/(dimension**2))), page=Math.min(pages-1,gridPage);
+  const pageSymbols=settled.symbols.slice(page*dimension**2,(page+1)*dimension**2);
+  const [pop,setPop]=useState<Window|null>(null),[popHint,setPopHint]=useState('');
+  const popupRef=useRef<Window|null>(null);
+  useEffect(()=>{const dispose=()=>popupRef.current?.close();window.addEventListener('pagehide',dispose);return ()=>{window.removeEventListener('pagehide',dispose);dispose();};},[]);
+  const detach=()=>{
+    if(popupRef.current&&!popupRef.current.closed){popupRef.current.focus();return;}
+    const child=window.open('','pulse-board-companion','popup,width=1120,height=760');
+    if(!child){setPopHint('Браузер заблокировал окно. Разреши всплывающие окна для PULSE.');return;}
+    setPopHint('');const doc=child.document;doc.title='PULSE · Доска';doc.documentElement.lang='ru';
+    const base=doc.createElement('base');base.href=window.location.href;doc.head.replaceChildren(base);
+    document.querySelectorAll('link[rel="stylesheet"],style').forEach(el=>{doc.head.appendChild(el.cloneNode(true))});
+    doc.body.replaceChildren();popupRef.current=child;
+    child.addEventListener('pagehide',()=>{popupRef.current=null;setPop(null);setBoardBusy(false);},{once:true});
+    setPop(child);setActiveView('focus');setProfileOpen(false);
+  };
+  const showBoard=()=>{if(popupRef.current&&!popupRef.current.closed){popupRef.current.close();popupRef.current=null;setPop(null);}setBoardBusy(false);setActiveView('board');};
   const [profileOpen, setProfileOpen] = useState(false);
   const [markets, setMarkets] = useState<Record<string, TickerData>>({});
   const [currentCoin, setCurrentCoin] = useState<string>("BTC/USDT");
@@ -27,7 +60,8 @@ export default function App() {
     setFlowBySymbol(previous => ({ ...previous, [snapshot.symbol]: { snapshot, receivedAt: now } }));
   }, []);
   const [favorites, setFavorites] = useState<string[]>([]);
-  const [timeframe, setTimeframe] = useState<Timeframe>("1m");
+  const [timeframe, setTimeframe] = useState<Timeframe>(()=>{try{const tf=localStorage.getItem('pulse_timeframe_v3') as Timeframe;return ['1m','5m','15m','1h','4h','1d'].includes(tf)?tf:'1m';}catch{return '1m';}});
+  useEffect(()=>{try{localStorage.setItem('pulse_timeframe_v3',timeframe);}catch{}},[timeframe]);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [currentSort, setSortMode] = useState<SortMode>("%");
   const [minVolume, setMinVolume] = useState<number>(50); // M$ min
@@ -438,7 +472,7 @@ export default function App() {
             return cleanKey === queryClean || cleanKey.startsWith(queryClean) || cleanKey.includes(queryClean);
           });
           if (match) {
-            selectCoin(match);
+            selectCoin(match); setActiveView("focus");
             setSearchQuery("");
             searchInputRef.current?.blur();
           }
@@ -511,45 +545,40 @@ export default function App() {
     return Object.values(bookWalls).reduce((sum, list) => sum + list.length, 0);
   }, [bookWalls]);
 
+  const toFocus=(symbol:string)=>{selectCoin(symbol);setBoardBusy(false);setActiveView('focus');};
+  const sidebarChoose=(symbol:string)=>{selectCoin(symbol);if(activeView==='board'){const index=settled.symbols.indexOf(symbol);if(index>=0)setGridPage(Math.floor(index/(dimension**2)));else setActiveView('focus');}};
+  const board=<MarketBoard symbols={pageSymbols} markets={markets} tf={timeframe} dimension={dimension} page={page} pages={pages}
+    total={settled.symbols.length} selected={currentCoin} select={selectCoin} focus={toFocus} changePage={setGridPage} busy={setBoardBusy}
+    waiting={isLoading&&!settled.symbols.length} source={settled.source} hasError={Boolean(marketFailure&&!lastRefreshed)}/>;
+  const gridSelect=<label className="board-select" title="Сетка графиков"><Grid3X3 size={13}/><select aria-label="Сетка графиков" value={dimension} onChange={e=>setDimension(Number(e.target.value))}><option value={3}>3 × 3</option><option value={2}>2 × 2</option></select></label>;
+  const tfSelect=<label className="board-select tf-select" title="Таймфрейм доски"><select aria-label="Таймфрейм доски" value={timeframe} onChange={e=>setTimeframe(e.target.value as Timeframe)}>{['1m','5m','15m','1h','4h','1d'].map(tf=><option key={tf}>{tf}</option>)}</select></label>;
   return (
-    <div className="pulse-app">
+    <div className="pulse-app pulse-v3">
       <header className="pulse-topbar">
-        <a className="pulse-brand" href="/" aria-label="PULSE home"><Activity size={25} strokeWidth={2.5}/><span>PULSE</span><small>TERMINAL</small></a>
+        <button className="pulse-brand" onClick={showBoard} aria-label="PULSE: доска"><Activity size={26} strokeWidth={2.5}/><span>PULSE</span></button>
         <div className="pulse-nav-tabs">
-          <button
-            className={`pulse-nav-tab ${activeView === 'terminal' ? 'active' : ''}`}
-            onClick={() => setActiveView('terminal')}
-            title="Терминал: График и сайдбар"
-          >
-            <Activity size={14} /> <span>Терминал</span>
-          </button>
-          <button
-            className={`pulse-nav-tab ${activeView === 'density-map' ? 'active' : ''}`}
-            onClick={() => setActiveView('density-map')}
-            title="Карта плотностей: крупные лимитные заявки в стаканах"
-          >
-            <Layers size={14} /> <span>Карта плотностей</span>
-            {totalWallsCount > 0 && <span className="pulse-tab-badge">{totalWallsCount}</span>}
-          </button>
+          <button data-view="board" className={'pulse-nav-tab '+(activeView==='board'?'active':'')} aria-pressed={activeView==='board'} onClick={showBoard}><Grid3X3 size={14}/> Доска</button>
+          <button data-view="focus" className={'pulse-nav-tab '+(activeView==='focus'?'active':'')} aria-pressed={activeView==='focus'} onClick={()=>{setActiveView('focus');setBoardBusy(false);}}><Maximize2 size={14}/> Фокус</button>
         </div>
-        <div className="pulse-global-stats">
-          <span>Futures <b>{globalStats.totalPairs || '—'}</b></span>
-          <span>24H Volume <b>{'$'}{globalStats.totalVolumeB.toFixed(1)}B</b></span>
-          <span>Market <b>{!globalStats.totalPairs ? '—' : globalStats.bullCount > globalStats.bearCount ? 'Bullish' : globalStats.bearCount > globalStats.bullCount ? 'Bearish' : 'Neutral'}</b></span>
-        </div>
-        <div className="pulse-global-search"><Search size={15}/><input ref={searchInputRef} aria-label="Search markets" placeholder="Search markets..." value={searchQuery} onChange={e=>setSearchQuery(convertRuToEnLayout(e.target.value).toUpperCase())}/><kbd>↵</kbd></div>
+        {activeView==='board'&&<div className="board-control-group">{gridSelect}{tfSelect}<button className="board-detach" title="Доска в отдельном окне" aria-label="Доска в отдельном окне" onClick={detach}><ExternalLink size={14}/></button></div>}
+        <div className="pulse-global-stats"><span>USDⓈ-M <b>{globalStats.totalPairs||'—'}</b></span><span>Оборот 24ч <b>{globalStats.totalPairs?'$'+globalStats.totalVolumeB.toFixed(1)+'B':'—'}</b></span></div>
+        <div className="pulse-global-search"><Search size={14}/><input ref={searchInputRef} aria-label="Search markets" placeholder="Найти тикер…" value={searchQuery} onChange={e=>setSearchQuery(convertRuToEnLayout(e.target.value).toUpperCase())}/><kbd>↵</kbd></div>
         <div className="pulse-global-actions">
-          <button onClick={()=>{ if (!radarOn) setRadarOn(true); window.dispatchEvent(new Event('pulse-alerts')); }} title="Радар импульсов"><Bell size={16}/><span>Alerts</span></button>
-          <button onClick={()=>window.dispatchEvent(new Event('pulse-settings'))} title="Настройки скринера" aria-label="Settings"><Settings2 size={17}/></button>
-          <button onClick={()=>setProfileOpen(!profileOpen)} className="pulse-avatar" aria-label="Local profile" aria-expanded={profileOpen}><UserRound size={16}/></button>
+          <button onClick={()=>{if(!radarOn)setRadarOn(true);window.dispatchEvent(new Event('pulse-alerts'));}} title="Радар импульсов"><Bell size={15}/><span>Алерты</span></button>
+          <button onClick={()=>setProfileOpen(v=>!v)} className="board-more" aria-label="Ещё" aria-expanded={profileOpen}><Ellipsis size={18}/></button>
         </div>
-        {profileOpen && <div className="pulse-profile"><b>Local workspace</b><p>Избранное и настройки сохраняются в этом браузере.</p><button onClick={()=>setProfileOpen(false)}>Закрыть</button></div>}
+        {profileOpen&&<div className="pulse-profile board-menu"><strong>Рабочее пространство</strong>
+          <button onClick={detach}><ExternalLink size={13}/> Доска в отдельном окне</button>
+          <button onClick={()=>{setActiveView('density-map');setProfileOpen(false);}}><Layers size={13}/> Карта плотностей{totalWallsCount>0?' · '+totalWallsCount:''}</button>
+          <button onClick={()=>setProfileOpen(false)}>Закрыть</button></div>}
       </header>
+      {popHint&&<div className="pulse-warning" role="status">{popHint}</div>}
+      {pop&&!pop.closed&&createPortal(<div className="pulse-app pulse-v3 popup-board"><header className="pulse-topbar"><b className="pulse-brand"><Activity size={21}/><span>PULSE</span></b><strong>Доска</strong>{gridSelect}{tfSelect}<button className="board-return" onClick={showBoard}>Вернуть в терминал</button></header>{board}</div>,pop.document.body)}
       {marketFailure && <div role="alert" className="pulse-warning">Статистика Binance недоступна: {marketFailure}. {lastRefreshed ? 'Показан последний полученный снимок: '+lastRefreshed.toLocaleTimeString() : 'Рыночные данные ещё не получены.'}</div>}
-      {activeView === "terminal" ? (
+      {activeView !== "density-map" ? (
         <main className="pulse-workspace">
           <aside className="pulse-market-panel">
-            <ScreenerSidebar markets={markets} currentCoin={currentCoin} selectCoin={selectCoin}
+            <ScreenerSidebar onRoster={onRoster} markets={markets} currentCoin={currentCoin} selectCoin={sidebarChoose}
               favorites={favorites} toggleFav={toggleFav} currentSort={currentSort} setSortMode={setSortMode}
               minVolume={minVolume} setMinVolume={setMinVolume} squeezeSensitivity={squeezeSensitivity}
               setSqueezeSensitivity={setSqueezeSensitivity} alertThreshold={alertThreshold} setAlertThreshold={setAlertThreshold}
@@ -557,9 +586,9 @@ export default function App() {
               pushedSymbols={pushedSymbols} activeCoinPools={activeCoinPools} gravityShieldSymbols={gravityShieldSymbols} bookWalls={bookWalls}/>
           </aside>
           <section className="pulse-main">
-            <FlowStrip item={flowBySymbol[currentCoin.replace('/', '')]} />
+            {activeView==='board'?board:<><FlowStrip item={flowBySymbol[currentCoin.replace('/', '')]} />
             <TradingChart symbol={currentCoin} timeframe={timeframe} setTimeframe={setTimeframe}
-              squeezeSensitivity={squeezeSensitivity} markets={markets} onPoolsChange={setActiveCoinPools} confirmedLevel={selectedConfirmedLevel} bookWalls={bookWalls[currentCoin] || []}/>
+              squeezeSensitivity={squeezeSensitivity} markets={markets} onPoolsChange={setActiveCoinPools} confirmedLevel={selectedConfirmedLevel} bookWalls={bookWalls[currentCoin] || []}/></>}
           </section>
         </main>
       ) : (
@@ -571,12 +600,12 @@ export default function App() {
             onSelectCoin={selectCoin}
             onOpenChart={(symbol) => {
               selectCoin(symbol);
-              setActiveView("terminal");
+              setActiveView("focus");
             }}
           />
         </main>
       )}
-      <ScannerRadar markets={markets} selectCoin={selectCoin} radarOn={radarOn} alertThreshold={alertThreshold} currentCoin={currentCoin} onFlowSnapshot={onFlowSnapshot}/>
+      <ScannerRadar markets={markets} selectCoin={toFocus} radarOn={radarOn} alertThreshold={alertThreshold} currentCoin={currentCoin} onFlowSnapshot={onFlowSnapshot}/>
       <footer className="pulse-footer"><span className={feedStatus === 'LIVE' ? 'pulse-connected' : ''}>●</span><span>{feedStatus === 'LIVE' ? 'Binance connected' : 'Connecting to Binance'}</span><span>USDⓈ-M Futures</span><span className="pulse-footer-right">Snapshot {lastRefreshed?.toLocaleTimeString() || '—'} <button title="Обновить статистику рынка" aria-label="Refresh markets" onClick={loadFuturesMarkets} disabled={isLoading}><RefreshCw size={12} className={isLoading ? 'animate-spin' : ''}/></button></span><span>PULSE <b>1.0</b></span></footer>
     </div>
   );

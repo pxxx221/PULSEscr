@@ -79,6 +79,7 @@ const calculateDominoScore = (pools: { price: number; type: "BSL" | "SSL" }[]): 
 };
 
 interface ScreenerSidebarProps {
+  onRoster: (symbols:string[], source:string, signature:string)=>void;
   markets: Record<string, TickerData>;
   currentCoin: string;
   selectCoin: (coin: string) => void;
@@ -121,10 +122,12 @@ export default function ScreenerSidebar({
   searchQuery,
   setSearchQuery,
   pushedSymbols,
+  onRoster,
   activeCoinPools = [],
   gravityShieldSymbols = {},
   bookWalls = {},
 }: ScreenerSidebarProps) {
+  const [favoritesOnly,setFavoritesOnly]=React.useState(false);
   const [showLeaders, setShowLeaders] = React.useState(false);
   const leaderRoster = React.useMemo(() => showLeaders
     ? Object.keys(markets).map(key => key.replace('/', '')).sort().join('|')
@@ -233,9 +236,16 @@ export default function ScreenerSidebar({
 
   // Extract Favorites vs Standard roster list
   const favoritedKeys = sortedKeys.filter((key) => favorites.includes(key));
-  const standardKeys = sortedKeys.filter((key) => !favorites.includes(key)).slice(0, searchQuery ? 120 : 45); // expand during active search
+  const standardKeys = favoritesOnly?[]:sortedKeys.filter((key) => !favorites.includes(key)); // expand during active search
 
 
+  const [rowLimit,setRowLimit]=React.useState(60);
+  const renderedKeys=standardKeys.slice(0,rowLimit);
+  React.useEffect(()=>setRowLimit(60),[searchQuery,currentSort,hotAltsOnly,favoritesOnly,minVolume]);
+  const sortedKey=[...favoritedKeys,...standardKeys].join('|');
+  const source=hotAltsOnly?'Горячие':favoritesOnly?'Избранное':'Все фьючерсы';
+  const signature=[source,currentSort,minVolume,searchQuery,favorites.join('/')].join(':');
+  React.useEffect(()=>{if(!showLeaders)onRoster(sortedKey?sortedKey.split('|'):[],source,signature);},[showLeaders,sortedKey,source,signature,onRoster]);
   const getSqueezeClass = (info: TickerData) => {
     const volM = info.volume / 1_000_000;
     const isSqueeze = volM >= 150.0 && Math.abs(info.change) >= squeezeSensitivity * 4.0;
@@ -270,7 +280,7 @@ export default function ScreenerSidebar({
     return (
       <div key={key} className={'pulse-market-row '+(isActive?'is-selected':'')}>
         <button className={'pulse-favorite '+(isFav?'is-favorite':'')} aria-label={'Favorite '+key} onClick={()=>toggleFav(key)}><Star size={12}/></button>
-        <button className="pulse-market-select" onClick={()=>selectCoin(key)} aria-pressed={isActive}>
+        <button className="pulse-market-select" onClick={()=>selectCoin(key)} aria-pressed={isActive} title={key+' · $'+formattedPrice}>
           <span className="pulse-market-symbol">
             {key.split('/')[0]} {hotAltSymbolsSet.has(key) && <Flame size={11} className="pulse-hot-icon"/>}
             {wallIndicators.map((w, i) => {
@@ -300,12 +310,12 @@ export default function ScreenerSidebar({
     );
   };
   return <div className="pulse-sidebar">
-    <div className="pulse-sidebar-top"><div className="pulse-sidebar-title"><h2>Markets <small>{marketKeys.length}</small></h2><button onClick={()=>setShowSettings(!showSettings)} title="Показать / скрыть настройки сканера" aria-expanded={showSettings}><SlidersHorizontal size={14}/> Filters</button></div>
-    <div className="pulse-sidebar-search"><Search size={14}/><input aria-label="Filter markets" placeholder="Search ticker..." value={searchQuery} onChange={e=>setSearchQuery(e.target.value.toUpperCase())}/></div>
+    <div className="pulse-sidebar-top"><div className="pulse-sidebar-title"><h2>Рынки <small>{marketKeys.length}</small></h2><button onClick={()=>setShowSettings(!showSettings)} title="Показать / скрыть настройки сканера" aria-expanded={showSettings}><SlidersHorizontal size={14}/> Фильтры</button></div>
     <div className="pulse-market-tabs">
-      <button className={!showLeaders && !hotAltsOnly?'active':''} onClick={()=>{setShowLeaders(false); setHotAltsOnly(false);}}>All futures</button>
-      <button id="hot-alts-filter-toggle" className={!showLeaders && hotAltsOnly?'active':''} onClick={()=>{setHotAltsOnly(showLeaders || !hotAltsOnly); setShowLeaders(false);}} title="Объем ≥$100M, изменение ≥4.5%"><Flame size={12}/> Hot <small>{hotAltCandidates.length}</small></button>
-      <button className={showLeaders?'active':''} aria-pressed={showLeaders} onClick={()=>setShowLeaders(true)}>Лидеры сейчас</button>
+      <button className={!showLeaders && !hotAltsOnly && !favoritesOnly?'active':''} onClick={()=>{setShowLeaders(false); setHotAltsOnly(false);setFavoritesOnly(false);}}>Все</button>
+      <button id="hot-alts-filter-toggle" className={!showLeaders && hotAltsOnly?'active':''} onClick={()=>{setFavoritesOnly(false);setHotAltsOnly(showLeaders || !hotAltsOnly); setShowLeaders(false);}} title="Объем ≥$100M, изменение ≥4.5%"><Flame size={12}/> Hot <small>{hotAltCandidates.length}</small></button>
+      <button title="Только избранные" aria-label="Избранное" className={favoritesOnly && !showLeaders?'active':''} onClick={()=>{setShowLeaders(false);setHotAltsOnly(false);setFavoritesOnly(true);}}><Star size={12}/></button>
+      <button className={showLeaders?'active':''} aria-pressed={showLeaders} onClick={()=>setShowLeaders(true)}>Лидеры</button>
     </div>
     <div className="pulse-filter-settings">        {showSettings && (
           <div className="bg-[#0B0E14]/80 border border-slate-800/80 rounded-lg p-3 flex flex-col gap-3.5 mb-3.5 animate-in fade-in slide-in-from-top-2 duration-150">
@@ -435,10 +445,10 @@ export default function ScreenerSidebar({
         )}
 </div>
     {!showLeaders && <><div className="pulse-sort">{(['A-Z','%','$'] as SortMode[]).map(mode=><button key={mode} className={currentSort===mode?'active':''} onClick={()=>setSortMode(mode)}>{mode==='A-Z'?'Ticker':mode==='%'?'Change %':'Volume'}{currentSort===mode && <ChevronDown size={12}/>}</button>)}</div>
-    <div className="pulse-columns"><span>SYMBOL / PRICE</span><span>24H % / VOLUME</span></div></>}</div>
-    {showLeaders ? <LiveLeaders roster={leaderRoster} currentCoin={currentCoin} selectCoin={selectCoin} search={searchQuery}/> : <>
-    <div className="pulse-market-list custom-scrollbar">{!searchQuery && markets[currentCoin] && !favoritedKeys.includes(currentCoin) && !standardKeys.includes(currentCoin) && <><div className="pulse-list-label">SELECTED MARKET</div>{renderContractRow(currentCoin,false)}<div className="pulse-list-label">ALL MARKETS</div></>}{favoritedKeys.length>0 && <><div className="pulse-list-label">WATCHLIST</div>{favoritedKeys.map(k=>renderContractRow(k,true))}<div className="pulse-list-label">ALL MARKETS</div></>}{standardKeys.map(k=>renderContractRow(k,false))}{!sortedKeys.length && <div className="pulse-empty">No matching markets</div>}</div>
-    <div className="pulse-sidebar-bottom"><span>{sortedKeys.length} matching markets</span><span>USDT</span></div>
+    <div className="pulse-columns"><span>ТИКЕР / ЦЕНА</span><span>24Ч % / ОБЪЁМ</span></div></>}</div>
+    {showLeaders ? <LiveLeaders roster={leaderRoster} currentCoin={currentCoin} selectCoin={selectCoin} search={searchQuery} onRoster={onRoster}/> : <>
+    <div className="pulse-market-list custom-scrollbar">{!favoritesOnly && !searchQuery && markets[currentCoin] && !favoritedKeys.includes(currentCoin) && !renderedKeys.includes(currentCoin) && <><div className="pulse-list-label">ВЫБРАНО</div>{renderContractRow(currentCoin,false)}<div className="pulse-list-label">ВСЕ РЫНКИ</div></>}{favoritedKeys.length>0 && <><div className="pulse-list-label">ИЗБРАННОЕ</div>{favoritedKeys.map(k=>renderContractRow(k,true))}<div className="pulse-list-label">ВСЕ РЫНКИ</div></>}{renderedKeys.map(k=>renderContractRow(k,false))}{standardKeys.length>rowLimit&&<button className="market-more-rows" onClick={()=>setRowLimit(n=>n+60)}>Показать ещё {Math.min(60,standardKeys.length-rowLimit)}</button>}{!standardKeys.length && !favoritedKeys.length && <div className="pulse-empty">Нет подходящих контрактов</div>}</div>
+    <div className="pulse-sidebar-bottom"><span>{favoritedKeys.length+standardKeys.length} контрактов</span><span>USDT</span></div>
     </>}
   </div>;
 }
