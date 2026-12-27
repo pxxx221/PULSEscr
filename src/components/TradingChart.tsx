@@ -30,6 +30,9 @@ import { Timeframe, TickerData, BookWall } from "../types";
 import { fetchMarketJson, parseKlines, isValidCandle, MarketCandle } from "../services/marketData";
 import { detectCandleTouches, formatWallQuantity } from "../services/orderBookWalls";
 
+import { LevelFlow } from "../utils/levelFlow";
+import { LevelFlowStrip } from "./LevelFlowStrip";
+
 interface TradingChartProps {
   symbol: string; // e.g. "BTC/USDT"
   timeframe: Timeframe;
@@ -513,6 +516,7 @@ export default function TradingChart({
   const rayPrimitiveRef = useRef<HorizontalRayPrimitive | null>(null);
   const rulerPrimitiveRef = useRef<RulerPrimitive | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const flow = useMemo(() => new LevelFlow(), [symbol, timeframe]);
 
   // States
   const [currentPrice, setCurrentPrice] = useState<number | null>(null);
@@ -888,6 +892,7 @@ export default function TradingChart({
     };
 
     const connectWS = () => {
+      flow.reset();
       if (isDisposed) return;
       if (wsKlineInstance) {
         try { wsKlineInstance.close(); } catch {}
@@ -947,8 +952,12 @@ export default function TradingChart({
         } catch {}
       };
 
-      wsKline.onclose = () => {
-        if (isDisposed) return;
+      const reconnect = () => {
+        if (isDisposed || wsKlineInstance !== wsKline) return;
+        wsKlineInstance = null; wsTradeInstance = null;
+        wsKline.onclose = null; wsTrade.onclose = null;
+        wsKline.onmessage = null; wsTrade.onmessage = null;
+        wsKline.close(); wsTrade.close(); flow.reset();
         wsFailCount++;
         if (wsFailCount >= 3) {
           startRestPolling();
@@ -958,6 +967,8 @@ export default function TradingChart({
         wsReconnectTimeout = setTimeout(connectWS, wsFailCount >= 3 ? 10000 : 2500);
       };
 
+      wsKline.onclose = reconnect;
+      wsTrade.onclose = reconnect;
       wsKline.onerror = () => {
         if (isDisposed) return;
         try { wsKline.close(); } catch {}
@@ -970,6 +981,7 @@ export default function TradingChart({
         try {
           const msg = JSON.parse(event.data);
           if (msg.e === "aggTrade" && msg.p) {
+            if (msg.s === cleanSymbol) flow.trade(msg,Date.now());
             applyTradeTick(parseFloat(msg.p), parseFloat(msg.q), msg.T || Date.now());
           }
         } catch {}
@@ -1573,6 +1585,8 @@ export default function TradingChart({
           )}
         </div>
       </div>
+
+      <LevelFlowStrip engine={flow} levels={userLevels} selected={selectedRay} symbol={cleanSymbol} />
 
       {/* Main Chart Canvas Container */}
       <div className={`relative flex-1 w-full h-full min-h-0 ${levelToolActive || rulerToolActive || isShiftPressed ? "cursor-crosshair" : ""}`}>
