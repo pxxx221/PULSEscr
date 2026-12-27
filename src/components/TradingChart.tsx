@@ -33,9 +33,13 @@ import { detectCandleTouches, formatWallQuantity } from "../services/orderBookWa
 import { LevelFlow } from "../utils/levelFlow";
 import { LevelFlowStrip } from "./LevelFlowStrip";
 
+import {exactPrice,pricePrecision,decimals,type LevelApproach} from '../utils/approachLevels';
 import type {Setup} from "../utils/setups";
+// Built-in formatter in lightweight-charts can render malformed decimal labels at tiny minMove.
+const formatDecimals=(digits:number)=>digits>6?{type:'custom' as const,minMove:10**-digits,base:10**digits,formatter:(value:number)=>value.toFixed(digits)}:{type:'price' as const,precision:digits,minMove:10**-digits,base:10**digits};
 interface TradingChartProps {
  setup?:Setup|null;
+ approach?:LevelApproach|null;
   symbol: string; // e.g. "BTC/USDT"
   timeframe: Timeframe;
   setTimeframe: (tf: Timeframe) => void;
@@ -511,6 +515,7 @@ export default function TradingChart({
   markets,
   bookWalls = [],
   setup,
+  approach,
 }: TradingChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -520,6 +525,7 @@ export default function TradingChart({
   const rulerPrimitiveRef = useRef<RulerPrimitive | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const flow = useMemo(() => new LevelFlow(), [symbol, timeframe]);
+  const approachRef=useRef(approach);approachRef.current=approach;
 
   // States
   const [currentPrice, setCurrentPrice] = useState<number | null>(null);
@@ -620,10 +626,11 @@ export default function TradingChart({
   // Format price utility
   const formatPrice = useCallback((p: number) => {
     if (!Number.isFinite(p) || p <= 0) return "0.00";
+    if(approachRef.current?.symbol===symbol)return exactPrice(p);
     if (p >= 1000) return p.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     if (p >= 1) return p.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-    return p.toFixed(6);
-  }, []);
+    return p.toFixed(Math.max(6,decimals(p)));
+  }, [symbol]);
 
   const formatNotional = (n: number) => {
     if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
@@ -742,11 +749,7 @@ export default function TradingChart({
       borderDownColor: "#EF4444",
       wickUpColor: "#22C55E",
       wickDownColor: "#EF4444",
-      priceFormat: {
-        type: "price",
-        precision: 4,
-        minMove: 0.0001,
-      },
+      priceFormat: formatDecimals(Math.max(4,decimals(approachRef.current?.price??0))),
     });
     candleSeriesRef.current = candleSeries;
 
@@ -1032,14 +1035,9 @@ export default function TradingChart({
         const last = candles[candles.length - 1];
         setCurrentPrice(last.close);
 
-        const priceStr = last.close.toString();
-        const decimals = priceStr.includes(".") ? priceStr.split(".")[1].length : 2;
+        const selected=approachRef.current;const precision=pricePrecision(candles,selected?.symbol===symbol?[selected.price]:[]);
         candleSeries.applyOptions({
-          priceFormat: {
-            type: "price",
-            precision: Math.min(Math.max(decimals, 2), 6),
-            minMove: 10 ** -Math.min(Math.max(decimals, 2), 6),
-          },
+          priceFormat: formatDecimals(precision),
         });
 
         candleSeries.setData(
@@ -1348,6 +1346,14 @@ export default function TradingChart({
     const lines=levels.map((price,i)=>series.createPriceLine({price,color:"#36bfc6",lineWidth:1,lineStyle:LineStyle.LargeDashed,axisLabelVisible:true,title:i===0?"Сетап":"Граница"}));
     return ()=>{for(const l of lines){try{series.removePriceLine(l)}catch{}}};
   },[setup,symbol,timeframe,reloadTrigger]);
+
+  // Observed historical horizontal level: no ray mutation, exact native price, all chart intervals.
+  useEffect(()=>{const series=candleSeriesRef.current;if(!series||!approach||approach.symbol!==symbol)return;
+    const digits=pricePrecision(candlesRef.current,[approach.price]);
+    series.applyOptions({priceFormat:formatDecimals(digits)});
+    const line=series.createPriceLine({price:approach.price,color:'#e6b96e',lineWidth:1,lineStyle:LineStyle.LargeDashed,axisLabelVisible:true,title:'Уровень '+approach.tf});
+    return ()=>{try{series.removePriceLine(line)}catch{}};
+  },[approach,symbol,timeframe,reloadTrigger]);
 
   // Update rays primitive whenever userLevels or currentPrice changes
   useEffect(() => {

@@ -10,6 +10,7 @@ import "./board.css";
 import {SetupsPanel,setupName} from "./components/SetupsPanel";
 import {useSetups} from "./hooks/useSetups";
 import type {Setup} from "./utils/setups";
+import {exactPrice,type LevelApproach,type Quote} from './utils/approachLevels';
 import TradingChart from "./components/TradingChart";
 import ScreenerSidebar from "./components/ScreenerSidebar";
 import ScannerRadar from "./components/ScannerRadar";
@@ -22,6 +23,8 @@ import { FlowSnapshot } from "./utils/flowMonitor";
 import { Bell, Settings2, UserRound, X, TrendingUp, Activity, Flame, ShieldAlert, Zap, Layers, RefreshCw, Layers2, PieChart, Sparkles, Layout, ChevronLeft, ChevronRight, Search, CornerDownLeft, Target, Download } from "lucide-react";
 export default function App() {
   type View = 'board'|'focus'|'density-map'|'setups';
+  const [pickedLevel,setPickedLevel]=useState<LevelApproach|null>(null);
+  const livePrices=useRef<Record<string,Quote>>({});
   const [pickedSetup,setPickedSetup]=useState<Setup|null>(null),[setupOverlay,setSetupOverlay]=useState(true);
   const [activeView,setActiveView]=useState<View>(()=>{try{return localStorage.getItem('pulse_view_v3')==='focus'?'focus':'board';}catch{return 'board';}});
   const [dimension,setDimension]=useState<number>(()=>{try{return localStorage.getItem('pulse_grid_v3')==='2'?2:3;}catch{return 3;}});
@@ -220,6 +223,8 @@ export default function App() {
               const price = parseFloat(t.c);
               if (Number.isFinite(price) && price > 0) {
                 setFeedStatus("LIVE");
+                const key=t.s.replace(/USDT$/, '/USDT'), eventAt=Number(t.E), old=livePrices.current[key];
+                if(Number.isFinite(eventAt)&&now-eventAt<=20000&&eventAt-now<=60000&&(!old||eventAt>=(old.eventAt??0))){livePrices.current[key]={price,at:now,source:'ticker',eventAt};}
                 handleTick(t.s, price);
               }
             }
@@ -345,7 +350,7 @@ export default function App() {
       console.warn("Disallowed selection of non-crypto asset:", coin);
       return;
     }
-    setPickedSetup(null);setCurrentCoin(coin);
+    setPickedSetup(null);setPickedLevel(null);setCurrentCoin(coin);
     setSelectedConfirmedLevel(confirmedLevel || null);
     setActiveCoinPools([]);
     localStorage.setItem("screener_active_coin", coin);
@@ -551,6 +556,8 @@ export default function App() {
 
   const scanner=useSetups(activeView==="setups",markets,minVolume,lastRefreshed,marketFailure);
   const focusedSetup=pickedSetup?.symbol===currentCoin?pickedSetup:null;
+  const focusedLevel=pickedLevel?.symbol===currentCoin?pickedLevel:null;
+  const openLevel=(s:LevelApproach)=>{selectCoin(s.symbol);setPickedLevel(s);setSetupOverlay(true);setTimeframe(s.tf);setBoardBusy(false);setActiveView('focus');};
   const openSetup=(s:Setup)=>{selectCoin(s.symbol);setPickedSetup(s);setSetupOverlay(true);setTimeframe("5m");setBoardBusy(false);setActiveView("focus");};
   const toFocus=(symbol:string)=>{selectCoin(symbol);setBoardBusy(false);setActiveView('focus');};
   const sidebarChoose=(symbol:string)=>{selectCoin(symbol);if(activeView==='board'){const index=settled.symbols.indexOf(symbol);if(index>=0)setGridPage(Math.floor(index/(dimension**2)));else setActiveView('focus');}};
@@ -594,9 +601,9 @@ export default function App() {
               pushedSymbols={pushedSymbols} activeCoinPools={activeCoinPools} gravityShieldSymbols={gravityShieldSymbols} bookWalls={bookWalls}/>
           </aside>
           <section className="pulse-main">
-            {activeView==='setups'?<SetupsPanel scanner={scanner} onOpen={openSetup} minVolume={minVolume}/>:activeView==='board'?board:<>{focusedSetup&&<div className="setup-focus"><strong>{setupName[focusedSetup.kind]} · снимок 5м {new Date(focusedSetup.asOf*1000).toLocaleTimeString()}</strong><span>Уровень {focusedSetup.level.toPrecision(6)}</span><label><input type="checkbox" checked={setupOverlay} onChange={e=>setSetupOverlay(e.target.checked)}/> Слой сетапа</label><button onClick={()=>setActiveView("setups")}>← Сетапы</button><button onClick={()=>setPickedSetup(null)}>×</button></div>}<FlowStrip item={flowBySymbol[currentCoin.replace('/', '')]} />
+            {activeView==='setups'?<SetupsPanel scanner={scanner} onOpen={openSetup} minVolume={minVolume} onOpenLevel={openLevel} live={livePrices.current} markets={markets} snapshotAt={lastRefreshed?.getTime()??0} marketFailure={marketFailure}/>:activeView==='board'?board:<>{focusedLevel&&<div className="setup-focus" data-focus-level={exactPrice(focusedLevel.price)}><strong>{focusedLevel.side==='support'?'Поддержка':'Сопротивление'} · {focusedLevel.tf} · {focusedLevel.touches} кас.</strong><span>Уровень <b>{exactPrice(focusedLevel.price)}</b> · снимок {new Date(focusedLevel.checkedAt).toLocaleString()}</span><label><input type="checkbox" checked={setupOverlay} onChange={e=>setSetupOverlay(e.target.checked)}/> Слой уровня</label><button onClick={()=>setActiveView('setups')}>← Сетапы</button><button aria-label="Закрыть уровень" onClick={()=>setPickedLevel(null)}>×</button></div>}{focusedSetup&&<div className="setup-focus"><strong>{setupName[focusedSetup.kind]} · снимок 5м {new Date(focusedSetup.asOf*1000).toLocaleTimeString()}</strong><span>Уровень {focusedSetup.level.toPrecision(6)}</span><label><input type="checkbox" checked={setupOverlay} onChange={e=>setSetupOverlay(e.target.checked)}/> Слой сетапа</label><button onClick={()=>setActiveView("setups")}>← Сетапы</button><button onClick={()=>setPickedSetup(null)}>×</button></div>}<FlowStrip item={flowBySymbol[currentCoin.replace('/', '')]} />
             <TradingChart symbol={currentCoin} timeframe={timeframe} setTimeframe={setTimeframe}
-              squeezeSensitivity={squeezeSensitivity} markets={markets} onPoolsChange={setActiveCoinPools} confirmedLevel={selectedConfirmedLevel} bookWalls={bookWalls[currentCoin] || []} setup={setupOverlay&&timeframe==="5m"?focusedSetup:null}/></>}
+              squeezeSensitivity={squeezeSensitivity} markets={markets} onPoolsChange={setActiveCoinPools} confirmedLevel={selectedConfirmedLevel} bookWalls={bookWalls[currentCoin] || []} setup={setupOverlay&&timeframe==="5m"?focusedSetup:null} approach={setupOverlay?focusedLevel:null}/></>}
           </section>
         </main>
       ) : (
