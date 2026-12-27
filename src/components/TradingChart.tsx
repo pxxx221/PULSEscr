@@ -790,6 +790,7 @@ export default function TradingChart({
     let wsTradeInstance: WebSocket | null = null;
     let wsFailCount = 0;
     let wsGotMessage = false;
+    let historyReady = false;
     let restPollInterval: any = null;
 
     // Helper: update chart with a single candle tick
@@ -866,7 +867,7 @@ export default function TradingChart({
     // REST polling fallback: fetch last 2 candles every 1000ms
     // Starts immediately as safety net; WS will disable it if alive
     const startRestPolling = () => {
-      if (restPollInterval || isDisposed) return;
+      if (restPollInterval || isDisposed || !historyReady) return;
       restPollInterval = setInterval(async () => {
         if (isDisposed) return;
         try {
@@ -920,13 +921,13 @@ export default function TradingChart({
           if (restPollInterval) {
             stopRestPolling();
           }
-          setChartStatus("Binance Futures: Live");
+          if(historyReady) setChartStatus("Binance Futures: Live");
         }
       };
 
       // 1. Authoritative Kline Stream
       wsKline.onopen = () => {
-        if (isDisposed) return;
+        if (isDisposed || !historyReady) return;
         setChartStatus("Binance Futures: Live");
       };
 
@@ -935,7 +936,7 @@ export default function TradingChart({
         onWsMessageReceived();
         try {
           const msg = JSON.parse(event.data);
-          if (msg.k) {
+          if (historyReady && msg.k) {
             const k = msg.k;
             const time = Math.floor(k.t / 1000);
             const open = parseFloat(k.o);
@@ -962,7 +963,7 @@ export default function TradingChart({
         if (wsFailCount >= 3) {
           startRestPolling();
         } else {
-          setChartStatus("Переподключение WS...");
+          if(historyReady) setChartStatus("Переподключение WS...");
         }
         wsReconnectTimeout = setTimeout(connectWS, wsFailCount >= 3 ? 10000 : 2500);
       };
@@ -982,7 +983,7 @@ export default function TradingChart({
           const msg = JSON.parse(event.data);
           if (msg.e === "aggTrade" && msg.p) {
             if (msg.s === cleanSymbol) flow.trade(msg,Date.now());
-            applyTradeTick(parseFloat(msg.p), parseFloat(msg.q), msg.T || Date.now());
+            if(historyReady) applyTradeTick(parseFloat(msg.p), parseFloat(msg.q), msg.T || Date.now());
           }
         } catch {}
       };
@@ -1015,7 +1016,7 @@ export default function TradingChart({
 
       if (!rawData) {
         if (!isDisposed) {
-          setChartStatus("Ошибка соединения с Binance");
+          setChartStatus("Ошибка загрузки истории свечей Binance");
         }
         return false;
       }
@@ -1072,13 +1073,13 @@ export default function TradingChart({
       }
     };
 
-    loadHistory().then((ok) => {
-      if (ok && !isDisposed) {
-        // Start REST polling IMMEDIATELY as safety net
-        startRestPolling();
-        // Also try WS — if WS works, it will disable polling automatically
-        connectWS();
-      }
+    // Tape and depth are live inputs. Historical candle availability must never
+    // manufacture trades or silently disable observations on saved rays.
+    connectWS();
+    loadHistory().then(ok => {
+      if (!ok || isDisposed) return;
+      historyReady = true;
+      if (!wsGotMessage) startRestPolling();
     });
 
     const updateRuler = (point: { x: number; y: number }, lock: boolean) => {
