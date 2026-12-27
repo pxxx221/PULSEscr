@@ -16,3 +16,14 @@ test('reset on a trade gap and isolation after ray edit / delete',()=>{const r=r
 test('thin tape, balanced trades and distant ray do not signal',()=>{const r=rig();for(let i=0;i<64;i++)r.add(0,2,i%2===0);assert.equal(r.s.status,'watch');for(let i=0;i<12;i++)r.add(100);assert.equal(r.s.status,'far');assert.equal(r.s.book,undefined);r.eng.trade({a:10000,T:r.t,p:100,q:50,m:'no'},r.t);assert.equal(r.eng.read(r.levels,null,r.t).cvd,r.s.cvd)});
 test('BD snapshot cannot create a warning without actual trade imbalance',()=>{const r=rig();for(let i=0;i<65;i++)r.add(0,5,i%2===0,i<53?100:10);assert.notEqual(r.s.status,'weakening')});
 test('isolated prints separated by a long pause cannot confirm a break',()=>{const r=rig();for(let i=0;i<50;i++)r.add(0);assert.equal(r.add(-8).status,'crossing');r.eng.trade({a:r.id+1,p:99.92,q:5,T:r.t+4700,m:true},r.t+4700);assert.notEqual(r.eng.read(r.levels,null,r.t+4700).status,'broken')});
+
+test('behind-exchange clock: advancing samples qualify; old/replayed/future outliers cannot calibrate or sustain live data',()=>{
+ const eng=new LevelFlow(),levels=[{id:'one',price:100,type:'LOW'}];let id=2,t=base;
+ const feed=(time,seq,off=12000,delay=70)=>eng.trade({a:seq,p:100,q:1,m:false,T:time+off-delay,E:time+off},time);
+ feed(t,id);feed(t,++id);assert.equal(eng.read(levels,null,t).status,'waiting');
+ t+=500;feed(t,++id,54000);assert.equal(eng.read(levels,null,t).status,'waiting');
+ for(let i=0;i<42;i++){t+=500;feed(t,++id);eng.read(levels,null,t)}
+ assert(Number.isFinite(eng.read(levels,null,t).delta));assert.equal(eng.read(levels,null,t+7000).status,'stale');
+ eng.reset();for(let i=0;i<8;i++){t+=500;feed(t,++id,-12000)}assert.equal(eng.read(levels,null,t).status,'waiting');
+ for(let i=0;i<8;i++){t+=500;feed(t,++id,15000,9000)}assert.equal(eng.read(levels,null,t).status,'waiting');
+});

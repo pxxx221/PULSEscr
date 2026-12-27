@@ -9,3 +9,5 @@
 
 Пороги стартовые. Прогнозная ценность и доходность на реальном рынке не установлены. Для оценки нужен раздельный во времени replay публичной ленты и снимков стакана с размеченными уровнями, без будущих данных; для симуляции сделок учитывайте комиссию и проскальзывание. Тест логики: node --experimental-strip-types --test tests/levelFlow.test.mjs.
 Живая лента работает независимо от загрузки истории свечей: при ошибке истории свечи не имитируются, а состояние сохранённого луча опирается только на доступные реальные сделки.
+
+Clock skew: a PC up to 60 s behind Binance may align to several consecutive, advancing aggTrade event timestamps spanning at least 500 ms. A single future print, old trades, or a lagging replay never qualify. Local inactivity/gap and book-freshness checks still apply; reconnect clears calibration.

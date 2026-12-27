@@ -12,14 +12,32 @@ export class LevelFlow {
  private last=0; private since=0; private cumulative=0; private key=''; private dir=0; private sinceRay=0;
  private crossed=0; private survived=false; private reclaim=0; private candidate=''; private repeatSec=-1; private repeats=0;
  private fixedBand=0;
- reset(){this.bars=[];this.cumulative=0;this.last=0;this.lastId=-1;this.since=0;this.clearRay()}
+ // Some PCs run seconds behind the exchange. Only a consistent, advancing LIVE
+ // sequence may correct a future clock (up to 60s); never shift old prints forward.
+ private clockOffset=0;private probes:{now:number;offset:number;id:number;e:number}[]=[];
+ private offsetFromLive(e:number|undefined,t:number,id:number,now:number){
+  if(this.clockOffset||this.last||e==null||!Number.isSafeInteger(e))return;
+  const offset=e-now;
+  if(offset<=1500||offset>60000||e-t<0||e-t>1500){this.probes=[];return}
+  const previous=this.probes.at(-1),first=this.probes[0];
+  if(previous&&(id<=previous.id||now<previous.now))return;
+  if(first&&(Math.abs(offset-first.offset)>750||now-first.now>4000||e<previous!.e))this.probes=[];
+  this.probes.push({now,offset,id,e});
+  if(this.probes.length>=3&&now-this.probes[0].now>=500){
+   this.clockOffset=med(this.probes.map(p=>p.offset));this.probes=[];
+  }else if(this.probes.length>48)this.probes.splice(1,1);
+ }
+ reset(){this.clockOffset=0;this.probes=[];this.clearTape()}
+ private clearTape(){this.bars=[];this.cumulative=0;this.last=0;this.lastId=-1;this.since=0;this.clearRay()}
  private clearRay(){this.key='';this.dir=0;this.sinceRay=0;this.crossed=0;this.survived=false;this.reclaim=0;this.candidate='';this.repeatSec=-1;this.repeats=0;this.fixedBand=0;this.bookLost()}
  bookLost(){this.books=[];this.lastBookId=-1}
- trade(m:{a:number;p:string|number;q:string|number;m:boolean;T:number},now:number){
-  const p=+m.p,q=+m.q,t=m.T,id=m.a;
+ trade(m:{a:number;p:string|number;q:string|number;m:boolean;T:number;E?:number},now:number){
+  const p=+m.p,q=+m.q,id=m.a;
+  if(![p,q].every(Number.isFinite)||p<=0||q<=0||!Number.isSafeInteger(m.T)||!Number.isSafeInteger(id)||id<0||typeof m.m!=='boolean')return;
+  this.offsetFromLive(m.E,m.T,id,now);const t=m.T-this.clockOffset;
   if(![p,q,t,id].every(Number.isFinite)||p<=0||q<=0||!Number.isFinite(p*q)||!Number.isSafeInteger(t)||!Number.isSafeInteger(id)||id<0||typeof m.m!=='boolean'||now-t>STALE||t-now>1500||t<this.last||id<=this.lastId)return;
   if(this.crossed && t-this.last>2200){this.crossed=0;this.survived=false}
-  if(this.last && (t-this.last>STALE || id!==this.lastId+1))this.reset();
+  if(this.last && (t-this.last>STALE || id!==this.lastId+1))this.clearTape();
   if(!this.since)this.since=t;
   this.last=t;this.lastId=id;const quote=p*q,sec=Math.floor(t/1000);let b=this.bars.at(-1);
   if(!b||b.t!==sec){b={t:sec,buy:0,sell:0,n:0,op:p,cl:p,hi:p,lo:p};this.bars.push(b);this.bars=this.bars.filter(x=>x.t>=sec-65)}
@@ -29,6 +47,7 @@ export class LevelFlow {
  }
  private anchorPrice=0;
  depth(m:{u:number;E:number;b:[string,string][];a:[string,string][]},now:number){
+  m={...m,E:m.E-this.clockOffset};
   if(!this.key||!this.dir||!Number.isSafeInteger(m.u)||m.u<=this.lastBookId||!Number.isFinite(m.E)||now-m.E>2200||m.E-now>1500)return;
   this.lastBookId=m.u;const rows=(this.dir===1?m.b:m.a)?.map(([p,q])=>[+p,+q]).filter(([p,q])=>p>0&&q>=0&&Number.isFinite(p*q));
   if(!rows||rows.length<2){this.books=[];return}const px=this.anchorPrice, ps=rows.map(x=>x[0]), near=rows.reduce((b,r)=>Math.abs(r[0]-px)<Math.abs(b[0]-px)?r:b);
