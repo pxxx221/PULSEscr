@@ -63,7 +63,35 @@ export function pullback(symbol:string,h:MarketCandle[],c:MarketCandle[],btc:Mar
  if(response)reasons.push('Реакция закрытой свечи');
  return makeSetup(symbol,'pullback',t.direction,response?'confirmed':'watch',level,t.since,last,btc,c,reasons,undefined,ratio);
 }
+export function compression(symbol:string,c:MarketCandle[],btc:MarketCandle[]):Setup|null{
+ if(c.length<42)return null;
+ const last=c.at(-1)!;
+ // Evaluate a range using exclusively the twelve bars preceding a candidate break, not the breakout bar.
+ const box=(end:number)=>{
+  const prior=c.slice(end-36,end-12),r=c.slice(end-12,end);if(prior.length!==24||r.length!==12)return null;
+  const a=atr(prior,20),small=atr(r,10),high=Math.max(...r.map(x=>x.high)),low=Math.min(...r.map(x=>x.low)),width=high-low;
+  if(a<=0||width<a*.12||width>a*3.1||small>a*.68)return null;
+  const touch=(d:number)=>{let n=0,prev=-10;for(let i=0;i<r.length;i++){if(i-prev>=3&&(d===1?high-r[i].high:r[i].low-low)<=a*.28){n++;prev=i}}return n};
+  const closest=(v:number,d:number)=>d===1?high-v:v-low;
+  return {r,high,low,a,width,small,touch,closest};
+ };
+ // At most the last three closed bars can originate a break. Require the price to remain beyond
+ // the level at close and not to have closed back inside the box. A wick cannot confirm a break.
+ for(let i=c.length-3;i<c.length;i++){
+  const b=box(i);if(!b)continue;
+  for(const d of [1,-1]){
+   const level=d===1?b.high:b.low,breakBar=c[i],prior=c[i-1];
+   if(b.touch(d)<2||b.closest(prior.close,d)>b.a*.8||d*(breakBar.close-level)<b.a*.25||d*(breakBar.close-breakBar.open)<b.a*.25)continue;
+   if(c.slice(i).some(x=>d*(x.close-level)<0)||d*(last.close-level)>b.a*2.5)continue;
+   return makeSetup(symbol,'compression',d===1?'long':'short','confirmed',level,b.r[0].time,last,btc,c,['5м: узкий диапазон','Касания: '+b.touch(d),'Закрытие за границей'],d===1?b.low:b.high);
+  }
+ }
+ const b=box(c.length);if(!b)return null;
+ const d=b.high-last.close<=last.close-b.low?1:-1,level=d===1?b.high:b.low;
+ if(b.touch(d)<2||b.closest(last.close,d)>b.a*.8)return null;
+ return makeSetup(symbol,'compression',d===1?'long':'short','watch',level,b.r[0].time,last,btc,c,['5м: диапазон '+(b.width/b.a).toFixed(1)+' ATR','Касания: '+b.touch(d),'Волатильность '+(b.small/b.a*100).toFixed(0)+'% от фона'],d===1?b.low:b.high);
+}
 export function detectSetups(symbol:string,h:MarketCandle[],c:MarketCandle[],btc:MarketCandle[]):Setup[]{
- const p=pullback(symbol,h,c,btc);return p?[p]:[];
+ const p=pullback(symbol,h,c,btc),q=compression(symbol,c,btc);return [p,q].filter((s):s is Setup=>s!==null);
 }
 export function rankSetups(a:Setup,b:Setup){return a.distance-b.distance||Number(b.state==='confirmed')-Number(a.state==='confirmed')||a.symbol.localeCompare(b.symbol)||a.id.localeCompare(b.id)}

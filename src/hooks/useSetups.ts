@@ -30,7 +30,7 @@ export function useSetups(active:boolean,markets:Record<string,TickerData>,minVo
  const cache=useRef(new Map<string,Entry>()),retryAt=useRef(0),lastStart=useRef(0),[report,setReport]=useState<Report>(initial),[nonce,refresh]=useState(0);
  useEffect(()=>{
   if(!active)return;
-  let alive=true,busy=false,next=0;const controller=new AbortController();let seq=0;
+  let alive=true,busy=false,next=0,failures=0;const controller=new AbortController();
   const pull=async(symbol:string,tf:'1h'|'5m',force:boolean)=>{
    const period=tf==='1h'?3600:300,key=symbol+tf,now=Date.now(),old=cache.current.get(key);
    const expires=old?(old.bars.at(-1)!.time+2*period)*1000+20000:0;
@@ -40,8 +40,8 @@ export function useSetups(active:boolean,markets:Record<string,TickerData>,minVo
    try {
     const bars=closedHistory(await fetchMarketJson(url,8000,controller.signal),period,Date.now());
     if(!alive)throw Error('Закрыто');cache.current.set(key,{bars,at:Date.now()});if(cache.current.size>180)cache.current.delete(cache.current.keys().next().value!);
-    return bars;
-   }catch(e){if(/HTTP (418|429|403|451)/.test(marketError(e)))retryAt.current=Date.now()+180000;throw e}
+    failures=0;return bars;
+   }catch(e){if(!alive)throw e;if(/HTTP (418|429|403|451)/.test(marketError(e))||++failures>=3)retryAt.current=Date.now()+180000;throw e}
   };
   const run=async()=>{
    if(!alive||busy)return;const now=Date.now(),src=inputs.current;
