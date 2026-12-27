@@ -33,7 +33,9 @@ import { detectCandleTouches, formatWallQuantity } from "../services/orderBookWa
 import { LevelFlow } from "../utils/levelFlow";
 import { LevelFlowStrip } from "./LevelFlowStrip";
 
+import type {Setup} from "../utils/setups";
 interface TradingChartProps {
+ setup?:Setup|null;
   symbol: string; // e.g. "BTC/USDT"
   timeframe: Timeframe;
   setTimeframe: (tf: Timeframe) => void;
@@ -508,6 +510,7 @@ export default function TradingChart({
   setTimeframe,
   markets,
   bookWalls = [],
+  setup,
 }: TradingChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -1338,6 +1341,13 @@ export default function TradingChart({
       chartRef.current = null;
     };
   }, [cleanSymbol, timeframe, saveLevels, reloadTrigger]); // STABLE DEPENDENCIES: Never re-creates chart on tool clicks!
+
+  // Scanner overlay is entirely separate from editable/persisted user rays.
+  useEffect(()=>{const series=candleSeriesRef.current;if(!series||!setup||setup.symbol!==symbol)return;
+    const levels=[setup.level,...(setup.otherLevel?[setup.otherLevel]:[])];
+    const lines=levels.map((price,i)=>series.createPriceLine({price,color:"#36bfc6",lineWidth:1,lineStyle:LineStyle.LargeDashed,axisLabelVisible:true,title:i===0?"Сетап":"Граница"}));
+    return ()=>{for(const l of lines){try{series.removePriceLine(l)}catch{}}};
+  },[setup,symbol,timeframe,reloadTrigger]);
 
   // Update rays primitive whenever userLevels or currentPrice changes
   useEffect(() => {

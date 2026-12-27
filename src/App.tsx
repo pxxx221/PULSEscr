@@ -7,6 +7,9 @@ import { createPortal } from "react-dom";
 import MarketBoard from "./components/MarketBoard";
 import { Grid3X3, Maximize2, ExternalLink, Ellipsis } from "lucide-react";
 import "./board.css";
+import {SetupsPanel,setupName} from "./components/SetupsPanel";
+import {useSetups} from "./hooks/useSetups";
+import type {Setup} from "./utils/setups";
 import TradingChart from "./components/TradingChart";
 import ScreenerSidebar from "./components/ScreenerSidebar";
 import ScannerRadar from "./components/ScannerRadar";
@@ -18,7 +21,8 @@ import { useOrderBookWalls } from "./hooks/useOrderBookWalls";
 import { FlowSnapshot } from "./utils/flowMonitor";
 import { Bell, Settings2, UserRound, X, TrendingUp, Activity, Flame, ShieldAlert, Zap, Layers, RefreshCw, Layers2, PieChart, Sparkles, Layout, ChevronLeft, ChevronRight, Search, CornerDownLeft, Target, Download } from "lucide-react";
 export default function App() {
-  type View = 'board'|'focus'|'density-map';
+  type View = 'board'|'focus'|'density-map'|'setups';
+  const [pickedSetup,setPickedSetup]=useState<Setup|null>(null),[setupOverlay,setSetupOverlay]=useState(true);
   const [activeView,setActiveView]=useState<View>(()=>{try{return localStorage.getItem('pulse_view_v3')==='focus'?'focus':'board';}catch{return 'board';}});
   const [dimension,setDimension]=useState<number>(()=>{try{return localStorage.getItem('pulse_grid_v3')==='2'?2:3;}catch{return 3;}});
   const [gridPage,setGridPage]=useState(0);
@@ -30,7 +34,7 @@ export default function App() {
   },[]);
   useEffect(()=>{if(!boardBusy || settled.signature!==boardOutput.signature || !settled.symbols.length)setSettled(boardOutput);},[boardOutput,boardBusy,settled.signature,settled.symbols.length]);
   useEffect(()=>setGridPage(0),[boardOutput.signature,dimension]);
-  useEffect(()=>{try{if(activeView!=='density-map')localStorage.setItem('pulse_view_v3',activeView);localStorage.setItem('pulse_grid_v3',String(dimension));}catch{}},[activeView,dimension]);
+  useEffect(()=>{try{if(activeView==='board'||activeView==='focus')localStorage.setItem('pulse_view_v3',activeView);localStorage.setItem('pulse_grid_v3',String(dimension));}catch{}},[activeView,dimension]);
   const pages=Math.max(1,Math.ceil(settled.symbols.length/(dimension**2))), page=Math.min(pages-1,gridPage);
   const pageSymbols=settled.symbols.slice(page*dimension**2,(page+1)*dimension**2);
   const [pop,setPop]=useState<Window|null>(null),[popHint,setPopHint]=useState('');
@@ -341,7 +345,7 @@ export default function App() {
       console.warn("Disallowed selection of non-crypto asset:", coin);
       return;
     }
-    setCurrentCoin(coin);
+    setPickedSetup(null);setCurrentCoin(coin);
     setSelectedConfirmedLevel(confirmedLevel || null);
     setActiveCoinPools([]);
     localStorage.setItem("screener_active_coin", coin);
@@ -545,6 +549,9 @@ export default function App() {
     return Object.values(bookWalls).reduce((sum, list) => sum + list.length, 0);
   }, [bookWalls]);
 
+  const scanner=useSetups(activeView==="setups",markets,minVolume,lastRefreshed,marketFailure);
+  const focusedSetup=pickedSetup?.symbol===currentCoin?pickedSetup:null;
+  const openSetup=(s:Setup)=>{selectCoin(s.symbol);setPickedSetup(s);setSetupOverlay(true);setTimeframe("5m");setBoardBusy(false);setActiveView("focus");};
   const toFocus=(symbol:string)=>{selectCoin(symbol);setBoardBusy(false);setActiveView('focus');};
   const sidebarChoose=(symbol:string)=>{selectCoin(symbol);if(activeView==='board'){const index=settled.symbols.indexOf(symbol);if(index>=0)setGridPage(Math.floor(index/(dimension**2)));else setActiveView('focus');}};
   const board=<MarketBoard symbols={pageSymbols} markets={markets} tf={timeframe} dimension={dimension} page={page} pages={pages}
@@ -559,6 +566,7 @@ export default function App() {
         <div className="pulse-nav-tabs">
           <button data-view="board" className={'pulse-nav-tab '+(activeView==='board'?'active':'')} aria-pressed={activeView==='board'} onClick={showBoard}><Grid3X3 size={14}/> Доска</button>
           <button data-view="focus" className={'pulse-nav-tab '+(activeView==='focus'?'active':'')} aria-pressed={activeView==='focus'} onClick={()=>{setActiveView('focus');setBoardBusy(false);}}><Maximize2 size={14}/> Фокус</button>
+          <button data-view="setups" className={'pulse-nav-tab '+(activeView==='setups'?'active':'')} aria-pressed={activeView==='setups'} onClick={()=>{setActiveView('setups');setBoardBusy(false);}}><Target size={14}/> Сетапы</button>
         </div>
         {activeView==='board'&&<div className="board-control-group">{gridSelect}{tfSelect}<button className="board-detach" title="Доска в отдельном окне" aria-label="Доска в отдельном окне" onClick={detach}><ExternalLink size={14}/></button></div>}
         <div className="pulse-global-stats"><span>USDⓈ-M <b>{globalStats.totalPairs||'—'}</b></span><span>Оборот 24ч <b>{globalStats.totalPairs?'$'+globalStats.totalVolumeB.toFixed(1)+'B':'—'}</b></span></div>
@@ -586,9 +594,9 @@ export default function App() {
               pushedSymbols={pushedSymbols} activeCoinPools={activeCoinPools} gravityShieldSymbols={gravityShieldSymbols} bookWalls={bookWalls}/>
           </aside>
           <section className="pulse-main">
-            {activeView==='board'?board:<><FlowStrip item={flowBySymbol[currentCoin.replace('/', '')]} />
+            {activeView==='setups'?<SetupsPanel scanner={scanner} onOpen={openSetup} minVolume={minVolume}/>:activeView==='board'?board:<>{focusedSetup&&<div className="setup-focus"><strong>{setupName[focusedSetup.kind]} · снимок 5м {new Date(focusedSetup.asOf*1000).toLocaleTimeString()}</strong><span>Уровень {focusedSetup.level.toPrecision(6)}</span><label><input type="checkbox" checked={setupOverlay} onChange={e=>setSetupOverlay(e.target.checked)}/> Слой сетапа</label><button onClick={()=>setActiveView("setups")}>← Сетапы</button><button onClick={()=>setPickedSetup(null)}>×</button></div>}<FlowStrip item={flowBySymbol[currentCoin.replace('/', '')]} />
             <TradingChart symbol={currentCoin} timeframe={timeframe} setTimeframe={setTimeframe}
-              squeezeSensitivity={squeezeSensitivity} markets={markets} onPoolsChange={setActiveCoinPools} confirmedLevel={selectedConfirmedLevel} bookWalls={bookWalls[currentCoin] || []}/></>}
+              squeezeSensitivity={squeezeSensitivity} markets={markets} onPoolsChange={setActiveCoinPools} confirmedLevel={selectedConfirmedLevel} bookWalls={bookWalls[currentCoin] || []} setup={setupOverlay&&timeframe==="5m"?focusedSetup:null}/></>}
           </section>
         </main>
       ) : (
