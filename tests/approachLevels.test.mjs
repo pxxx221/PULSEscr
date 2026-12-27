@@ -50,3 +50,9 @@ test('small actual wick survives round-trip, not a rounded label; closest per si
  const rows=nearestApproaches([s,{...s,id:'more-distant',price:s.price*.998},{...s,id:'nearer',price:s.price*1.002}],{PEPE:q},now);
  assert.equal(rows.length,1);assert.equal(rows[0].id,'nearer');assert.equal(Number(exactPrice(s.price)),s.price);assert(exactPrice(s.price).startsWith('0.001234567'));
 });
+
+test('real detector touch coordinates are preserved without changing the level or count',()=>{
+ const {c,fine,now,level}=fixture('support','5m');const s=significantLevels('A','5m',c,fine,now).find(l=>l.price===level&&l.side==='support');assert(s);
+ assert.deepEqual(s.touchPoints,[9,20,31].map(i=>({time:c[i].time,price:c[i].low})));
+ assert.equal(s.touches,s.touchPoints.length);assert.equal(s.origin,s.touchPoints[0].time);assert.equal(s.lastTouch,s.touchPoints.at(-1).time);
+});

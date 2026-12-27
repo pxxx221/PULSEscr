@@ -33,6 +33,7 @@ import { detectCandleTouches, formatWallQuantity } from "../services/orderBookWa
 import { LevelFlow } from "../utils/levelFlow";
 import { LevelFlowStrip } from "./LevelFlowStrip";
 
+import {ApproachRayPrimitive} from './ApproachRayPrimitive';
 import {exactPrice,pricePrecision,decimals,type LevelApproach} from '../utils/approachLevels';
 import type {Setup} from "../utils/setups";
 // Built-in formatter in lightweight-charts can render malformed decimal labels at tiny minMove.
@@ -1347,12 +1348,12 @@ export default function TradingChart({
     return ()=>{for(const l of lines){try{series.removePriceLine(l)}catch{}}};
   },[setup,symbol,timeframe,reloadTrigger]);
 
-  // Observed historical horizontal level: no ray mutation, exact native price, all chart intervals.
+  // Observed source ray: no ray mutation, exact historical origin, all chart intervals.
   useEffect(()=>{const series=candleSeriesRef.current;if(!series||!approach||approach.symbol!==symbol)return;
     const digits=pricePrecision(candlesRef.current,[approach.price]);
     series.applyOptions({priceFormat:formatDecimals(digits)});
-    const line=series.createPriceLine({price:approach.price,color:'#e6b96e',lineWidth:1,lineStyle:LineStyle.LargeDashed,axisLabelVisible:true,title:'Уровень '+approach.tf});
-    return ()=>{try{series.removePriceLine(line)}catch{}};
+    const ray=new ApproachRayPrimitive(approach,timeframe);series.attachPrimitive(ray);
+    return ()=>{try{series.detachPrimitive(ray)}catch{}};
   },[approach,symbol,timeframe,reloadTrigger]);
 
   // Update rays primitive whenever userLevels or currentPrice changes

@@ -1,8 +1,9 @@
 import type {MarketCandle} from '../services/marketData';
 export type LevelTimeframe='5m'|'1h';
 export type LevelSide='support'|'resistance';
+export interface LevelTouch {time:number;price:number}
 export interface ObservedLevel {
- id:string;symbol:string;tf:LevelTimeframe;side:LevelSide;price:number;touches:number;origin:number;lastTouch:number;confirmedAt:number;asOf:number;fineAsOf:number;tolerance:number;checkedAt:number;
+ id:string;symbol:string;tf:LevelTimeframe;side:LevelSide;price:number;touches:number;touchPoints:LevelTouch[];origin:number;lastTouch:number;confirmedAt:number;asOf:number;fineAsOf:number;tolerance:number;checkedAt:number;
 }
 export interface Quote {price:number;at:number;source:'ticker'|'snapshot';eventAt?:number}
 export interface LevelApproach extends ObservedLevel {quote:Quote;distance:number}
@@ -59,7 +60,7 @@ export function significantLevels(symbol:string,tf:LevelTimeframe,c:MarketCandle
    }
    if(touch.length<(tf==='1h'?2:3))continue;
    const last=touch.at(-1)!;
-   result.push({id:[symbol,tf,side,c[i].time,exactPrice(price)].join('|'),symbol,tf,side,price,touches:touch.length,origin:c[i].time,lastTouch:c[last.i].time,confirmedAt:c[last.i+2].time+p,asOf,fineAsOf,tolerance:tol,checkedAt:now});
+   result.push({id:[symbol,tf,side,c[i].time,exactPrice(price)].join('|'),symbol,tf,side,price,touches:touch.length,touchPoints:touch.map(v=>({time:c[v.i].time,price:v.price})),origin:c[i].time,lastTouch:c[last.i].time,confirmedAt:c[last.i+2].time+p,asOf,fineAsOf,tolerance:tol,checkedAt:now});
   }
  }
  return result;

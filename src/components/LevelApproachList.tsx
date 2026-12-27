@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {exactPrice,latestQuote,nearestApproaches,type LevelApproach,type Quote,type ObservedLevel,type LevelSide} from '../utils/approachLevels';
+import {sourceTime} from '../utils/approachRay';
 import type {TickerData} from '../types';
 const fmt=(t:number)=>new Date(t).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const sideName=(s:LevelSide)=>s==='support'?'Поддержка':'Сопротивление';
@@ -20,6 +21,6 @@ export function LevelApproachList({levels,live,markets,snapshotAt,marketFailure,
  <span><small>Уровень</small><strong className="approach-level">{exactPrice(s.price)}</strong></span>
  <span><small>Расстояние</small><strong>{s.distance.toFixed(2)}%</strong></span>
  <span><small>Цена {s.quote.source==='ticker'?'· лента':'· снимок'}</small><strong>{exactPrice(s.quote.price)}</strong><small>{fmt(s.quote.at)}</small></span>
- <span><strong>{s.touches} кас.</strong><small>Свечи до {fmt(s.fineAsOf*1000)}</small></span><span className="setup-open">Фокус ↗</span>
+ <span><strong>{s.touches} кас.</strong><small>От {sourceTime(s.origin)}</small><small>Свечи до {fmt(s.fineAsOf*1000)}</small></span><span className="setup-open">Фокус ↗</span>
  </button>)}</div></>
 }
