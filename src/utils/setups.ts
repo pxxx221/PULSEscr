@@ -91,7 +91,45 @@ export function compression(symbol:string,c:MarketCandle[],btc:MarketCandle[]):S
  if(b.touch(d)<2||b.closest(last.close,d)>b.a*.8)return null;
  return makeSetup(symbol,'compression',d===1?'long':'short','watch',level,b.r[0].time,last,btc,c,['5м: диапазон '+(b.width/b.a).toFixed(1)+' ATR','Касания: '+b.touch(d),'Волатильность '+(b.small/b.a*100).toFixed(0)+'% от фона'],d===1?b.low:b.high);
 }
+export function structureShift(symbol:string,c:MarketCandle[],btc:MarketCandle[]):Setup|null{
+ if(c.length<38)return null;
+ const last=c.at(-1)!;
+ // Reconstruct the structure as it existed BEFORE the observed break; pivots formed later are not eligible.
+ for(let i=c.length-1;i>=c.length-13;i--){
+  const pre=c.slice(0,i),p=pivots(pre),h=p.filter(x=>x.kind==='high').slice(-2),l=p.filter(x=>x.kind==='low').slice(-2),a=atr(pre),b=c[i];
+  if(h.length!==2||l.length!==2||a<=0||i-Math.max(h[1].i,l[1].i)>18)continue;
+  const down=h[1].price<h[0].price-a*.2&&l[1].price<l[0].price-a*.2,up=h[1].price>h[0].price+a*.2&&l[1].price>l[0].price+a*.2;
+  const d=down?1:up?-1:0;if(!d)continue;
+  const swing=d===1?h[1]:l[1],level=swing.price,dist=(price:number)=>d*(price-level);
+  if(i-swing.i>24||dist(pre.at(-1)!.close)>0||dist(b.close)<a*.35||d*(b.close-b.open)<a*.30)continue;
+  // There is no retest on the break bar itself.
+  const after=c.slice(i+1);if(after.some(x=>dist(x.close)<-a*.25)||dist(last.close)<-a*.06||dist(last.close)>a*2.2)continue;
+  let retest=-1;for(let j=0;j<after.length;j++){
+    const x=after[j],edge=d===1?x.low:x.high;
+    if(dist(edge)>=-a*.65&&dist(edge)<=a*.45&&dist(x.close)>=a*.12&&d*(x.close-x.open)>=a*.15){retest=j;break}
+  }
+  const reasons=['5м: '+(d===1?'LL/LH → пробой LH':'HH/HL → пробой HL'),retest<0?'Ретест ещё не подтверждён':'Ретест закрытой свечой'];
+  return makeSetup(symbol,'shift',d===1?'long':'short',retest<0?'watch':'confirmed',level,c[swing.i].time,last,btc,c,reasons);
+ }
+ return null;
+}
 export function detectSetups(symbol:string,h:MarketCandle[],c:MarketCandle[],btc:MarketCandle[]):Setup[]{
- const p=pullback(symbol,h,c,btc),q=compression(symbol,c,btc);return [p,q].filter((s):s is Setup=>s!==null);
+ const p=pullback(symbol,h,c,btc),q=compression(symbol,c,btc),s=structureShift(symbol,c,btc);return [p,q,s].filter((item):item is Setup=>item!==null);
 }
 export function rankSetups(a:Setup,b:Setup){return a.distance-b.distance||Number(b.state==='confirmed')-Number(a.state==='confirmed')||a.symbol.localeCompare(b.symbol)||a.id.localeCompare(b.id)}
+export function closedHistory(raw:unknown,period:number,now:number):MarketCandle[]{
+ if(!Array.isArray(raw))throw Error('Некорректная история');
+ const by=new Map<number,MarketCandle>();
+ for(const r of raw){
+  if(!Array.isArray(r)||r.length<8)throw Error('Неполная свеча');
+  const [ms,o,h,l,c,v,end,q]=r.map(Number);
+  if(![ms,o,h,l,c,v,end,q].every(Number.isFinite)||ms% (period*1000)!==0||end!==ms+period*1000-1||l<=0||o<l||c<l||h<o||h<c||q<0)throw Error('Повреждённая свеча');
+  const bar={time:ms/1000,open:o,high:h,low:l,close:c,volume:q};
+  const old=by.get(bar.time);if(old&&JSON.stringify(old)!==JSON.stringify(bar))throw Error('Дубликаты свечей');
+  by.set(bar.time,bar);
+ }
+ const rows=[...by.values()].sort((a,b)=>a.time-b.time);rows.pop();
+ const complete=rows.filter(b=>(b.time+period)*1000<=now+2000);
+ if(complete.length<32||complete.some((c,i)=>i>0&&c.time-complete[i-1].time!==period)||now-(complete.at(-1)!.time+period)*1000>period*1000+120000)throw Error('История неполная или устарела');
+ return complete;
+}

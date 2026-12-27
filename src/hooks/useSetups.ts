@@ -1,25 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
 import {fetchMarketJson,marketError,type MarketCandle} from '../services/marketData';
-import {detectSetups,rankSetups,type Setup} from '../utils/setups';
+import {detectSetups,rankSetups,closedHistory,type Setup} from '../utils/setups';
 import type {TickerData} from '../types';
 // Drop the last row (potentially in flight), regardless of client clock. Require exact contiguous time buckets
 // and realistic OHLC/quote turnover; partial/old/gapped histories do not qualify.
-export function closedHistory(raw:unknown,period:number,now:number):MarketCandle[]{
- if(!Array.isArray(raw))throw Error('Некорректная история');
- const by=new Map<number,MarketCandle>();
- for(const r of raw){
-  if(!Array.isArray(r)||r.length<8)throw Error('Неполная свеча');
-  const [ms,o,h,l,c,v,end,q]=r.map(Number);
-  if(![ms,o,h,l,c,v,end,q].every(Number.isFinite)||ms% (period*1000)!==0||end!==ms+period*1000-1||l<=0||o<l||c<l||h<o||h<c||q<0)throw Error('Повреждённая свеча');
-  const bar={time:ms/1000,open:o,high:h,low:l,close:c,volume:q};
-  const old=by.get(bar.time);if(old&&JSON.stringify(old)!==JSON.stringify(bar))throw Error('Дубликаты свечей');
-  by.set(bar.time,bar);
- }
- const rows=[...by.values()].sort((a,b)=>a.time-b.time);rows.pop();
- const complete=rows.filter(b=>(b.time+period)*1000<=now+2000);
- if(complete.length<32||complete.some((c,i)=>i>0&&c.time-complete[i-1].time!==period)||now-(complete.at(-1)!.time+period)*1000>period*1000+120000)throw Error('История неполная или устарела');
- return complete;
-}
 const MAX=36,MIN=10_000_000;
 const LIMIT=90;
 type Entry={bars:MarketCandle[];at:number};

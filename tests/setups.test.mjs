@@ -38,3 +38,27 @@ for(const dir of [1,-1]){
  });
 }
 test('no historical hindsight or fake compression on flat/volatile markets',()=>{const c=squeezeFixture();assert.equal(compression('A',c.map(x=>bar(x.time,100,1,.01)),[]),null);assert.equal(compression('A',c.map((x,i)=>bar(x.time,100+(i%2?1:-1),1,1)),[]),null)});
+
+import {structureShift,closedHistory} from '../src/utils/setups.ts';
+export function shiftFixture(dir=1){
+ const c=Array.from({length:44},(_,i)=>bar(base+i*300,111+Math.sin(i*.26)*.2,100,.18));
+ [111,114,117,115,113,110,107,104,107,109,112,110,106,103,100,103,106,109,113.8].forEach((p,i)=>c[25+i]=bar(base+(25+i)*300,p,100,.18));
+ c[43]={...c[43],open:109,low:108.8,high:114.0};
+ if(dir===-1)return c.map(x=>({...x,open:220-x.open,high:220-x.low,low:220-x.high,close:220-x.close}));return c;
+}
+for(const dir of [1,-1]){
+ test('last opposing swing broken, then actual closed retest '+dir,()=>{
+  const c=shiftFixture(dir),w=structureShift('A',c,[]);
+  assert.equal(structureShift('A',c.slice(0,-1),[]),null);
+  assert.equal(w?.state,'watch');assert.equal(w?.direction,dir===1?'long':'short');
+  const t=c.at(-1).time+300,l=w.level,far=bar(t,l+dir*.8,1,.05);assert.equal(structureShift('A',[...c,far],[])?.state,'watch');
+  const x={...bar(t,l+dir*.75,60,.08),open:l+dir*.05};x.high=Math.max(x.high,l+dir*.05,l-dir*.08);x.low=Math.min(x.low,l+dir*.05,l-dir*.08);
+  const a=structureShift('A',[...c,x],[]);assert.equal(a?.state,'confirmed');assert.equal(a?.id,w.id);
+  assert.equal(structureShift('A',[...c,bar(t,l-dir*1.5)],[]),null)
+ });
+}
+test('closed history rejects stale, duplicates and gaps; removes the newest partial bar',()=>{
+ const period=300,now=base*1000+90*period*1000+2000,a=Array.from({length:91},(_,i)=>{const t=base*1000+i*period*1000;return [t,100,103,99,102,1,t+period*1000-1,102,10]});
+ assert.equal(closedHistory(a,period,now).length,90);
+ assert.throws(()=>closedHistory(a.filter((_,i)=>i!==12),period,now));assert.throws(()=>closedHistory(a,period,now+3600000));assert.throws(()=>closedHistory([...a,[...a[10].slice(0,4),101,...a[10].slice(5)]],period,now));
+})
